@@ -387,7 +387,12 @@ export default function Journal() {
       filter.toLowerCase() === p.kind + 's' ||
       (filter === 'Stops' && p.kind === 'camp'),
   )
-  const places = [...schedule, ...nearby.filter((p) => !schedule.some((s) => s.name === p.name))]
+  const places = [
+    ...schedule.map((p) => ({ ...p, step: true })),
+    ...nearby
+      .filter((p) => !schedule.some((s) => s.name === p.name))
+      .map((p) => ({ ...p, step: false })),
+  ]
   const visit = (i: number) => {
     if (!guest && index !== i) {
       save([])

@@ -1,0 +1,225 @@
+import { createElement } from 'react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { JournalMap } from '@/components/Journal/Map'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('JournalMap step bounds and zoom calculation', () => {
+  const defaultDays = [
+    { city: 'Philadelphia', center: [-75.17, 39.95] },
+    { city: 'Tacoma', center: [-122.44, 47.25] },
+  ]
+  const origin = [-75.17, 39.95]
+
+  function getMapTileZoom(container: HTMLElement): number | null {
+    const images = Array.from(container.querySelectorAll('image'))
+    for (const img of images) {
+      const href = img.getAttribute('href') || ''
+      const match = href.match(/tile\.openstreetmap\.org\/(\d+)\//)
+      if (match) return Number(match[1])
+    }
+    return null
+  }
+
+  function getPinPercentages(container: HTMLElement): { left: number; top: number; title: string }[] {
+    const pins = Array.from(container.querySelectorAll<HTMLButtonElement>('button.pin'))
+    return pins.map((pin) => ({
+      title: pin.getAttribute('title') || '',
+      left: parseFloat(pin.style.left),
+      top: parseFloat(pin.style.top),
+    }))
+  }
+
+  it('falls back to days[index].center at zoom 14 when no steps are planned', () => {
+    const { container } = render(
+      createElement(JournalMap, {
+        demo: false,
+        days: defaultDays,
+        index: 0,
+        places: [],
+        visit: vi.fn(),
+        pick: vi.fn(),
+        origin,
+      }),
+    )
+
+    const zoom = getMapTileZoom(container)
+    expect(zoom).toBe(14)
+  })
+
+  it('centers on a single scheduled step at zoom 14 instead of destination', () => {
+    // Suppose Day 1 center is Tacoma (destination fallback), but step is in Philadelphia
+    const daysWithDestinationCenter = [
+      { city: 'Day 1', center: [-122.44, 47.25] }, // Tacoma
+      { city: 'Tacoma', center: [-122.44, 47.25] },
+    ]
+    const places = [
+      {
+        name: 'Liberty Bell',
+        point: [-75.1503, 39.9496], // Philadelphia
+        kind: 'stop',
+        step: true,
+      },
+    ]
+
+    const { container } = render(
+      createElement(JournalMap, {
+        demo: false,
+        days: daysWithDestinationCenter,
+        index: 0,
+        places,
+        visit: vi.fn(),
+        pick: vi.fn(),
+        origin,
+      }),
+    )
+
+    const zoom = getMapTileZoom(container)
+    expect(zoom).toBe(14)
+
+    const pinCoords = getPinPercentages(container)
+    expect(pinCoords).toHaveLength(1)
+    expect(pinCoords[0].title).toBe('Liberty Bell')
+    // Centered pin should be at approximately 50%, 50%
+    expect(pinCoords[0].left).toBeCloseTo(50, 0)
+    expect(pinCoords[0].top).toBeCloseTo(50, 0)
+  })
+
+  it('caps zoom at 14 when multiple steps are close together', () => {
+    const places = [
+      { name: 'Step 1', point: [-75.1503, 39.9496], kind: 'stop', step: true },
+      { name: 'Step 2', point: [-75.152, 39.951], kind: 'stop', step: true },
+    ]
+
+    const { container } = render(
+      createElement(JournalMap, {
+        demo: false,
+        days: defaultDays,
+        index: 0,
+        places,
+        visit: vi.fn(),
+        pick: vi.fn(),
+        origin,
+      }),
+    )
+
+    const zoom = getMapTileZoom(container)
+    expect(zoom).toBe(14)
+
+    const pinCoords = getPinPercentages(container)
+    expect(pinCoords).toHaveLength(2)
+    for (const p of pinCoords) {
+      expect(p.left).toBeGreaterThan(0)
+      expect(p.left).toBeLessThan(100)
+      expect(p.top).toBeGreaterThan(0)
+      expect(p.top).toBeLessThan(100)
+    }
+  })
+
+  it('expands zoom outward to encompass steps spread across wide distances', () => {
+    // Steps spanning Philadelphia to Pittsburgh (~400 km apart)
+    const places = [
+      { name: 'Philadelphia Start', point: [-75.1652, 39.9526], kind: 'stop', step: true },
+      { name: 'Lancaster Stop', point: [-76.3055, 40.0379], kind: 'stop', step: true },
+      { name: 'Harrisburg Overlook', point: [-76.8867, 40.2732], kind: 'stop', step: true },
+      { name: 'Pittsburgh End', point: [-79.9959, 40.4406], kind: 'stop', step: true },
+    ]
+
+    const { container } = render(
+      createElement(JournalMap, {
+        demo: false,
+        days: defaultDays,
+        index: 0,
+        places,
+        visit: vi.fn(),
+        pick: vi.fn(),
+        origin,
+      }),
+    )
+
+    const zoom = getMapTileZoom(container)
+    // The zoom must expand outward to fit ~400 km within 480x215 px
+    expect(zoom).toBeLessThan(10)
+    expect(zoom).toBeGreaterThanOrEqual(6)
+
+    // Every single step pin must be framed within the map viewport (0% to 100%)
+    const pinCoords = getPinPercentages(container)
+    expect(pinCoords).toHaveLength(4)
+    for (const p of pinCoords) {
+      expect(p.left).toBeGreaterThanOrEqual(5)
+      expect(p.left).toBeLessThanOrEqual(95)
+      expect(p.top).toBeGreaterThanOrEqual(5)
+      expect(p.top).toBeLessThanOrEqual(95)
+    }
+  })
+
+  it('prioritizes scheduled steps over distant nearby recommendations when computing bounds', () => {
+    const places = [
+      { name: 'Downtown Stop 1', point: [-87.6298, 41.8819], kind: 'stop', step: true },
+      { name: 'Downtown Stop 2', point: [-87.6226, 41.8826], kind: 'stop', step: true },
+      // Distant recommendation (e.g. 40 km away)
+      { name: 'Distant Trail', point: [-88.1, 41.88], kind: 'trail', step: false },
+    ]
+
+    const { container } = render(
+      createElement(JournalMap, {
+        demo: false,
+        days: [{ city: 'Chicago', center: [-87.63, 41.89] }],
+        index: 0,
+        places,
+        visit: vi.fn(),
+        pick: vi.fn(),
+        origin: [-87.63, 41.89],
+      }),
+    )
+
+    // Zoom should stay focused on the downtown steps (level 14) rather than pulling out for the distant suggestion
+    const zoom = getMapTileZoom(container)
+    expect(zoom).toBe(14)
+
+    // All 3 markers are still rendered
+    const pinCoords = getPinPercentages(container)
+    expect(pinCoords).toHaveLength(3)
+  })
+
+  it('adjusts zoom with Zoom in/out and resets with Recenter', () => {
+    const places = [
+      { name: 'Step A', point: [-75.1652, 39.9526], kind: 'stop', step: true },
+      { name: 'Step B', point: [-76.8867, 40.2732], kind: 'stop', step: true },
+    ]
+
+    const { container, getByRole } = render(
+      createElement(JournalMap, {
+        demo: false,
+        days: defaultDays,
+        index: 0,
+        places,
+        visit: vi.fn(),
+        pick: vi.fn(),
+        origin,
+      }),
+    )
+
+    const initialZoom = getMapTileZoom(container)!
+    expect(initialZoom).toBeLessThan(14)
+
+    // Click Zoom in
+    fireEvent.click(getByRole('button', { name: 'Zoom in' }))
+    const zoomedIn = getMapTileZoom(container)!
+    expect(zoomedIn).toBe(initialZoom + 1)
+
+    // Click Zoom out
+    fireEvent.click(getByRole('button', { name: 'Zoom out' }))
+    const zoomedOut = getMapTileZoom(container)!
+    expect(zoomedOut).toBe(initialZoom)
+
+    // Click Recenter
+    fireEvent.click(getByRole('button', { name: 'Recenter' }))
+    const recentered = getMapTileZoom(container)!
+    expect(recentered).toBe(initialZoom)
+  })
+})

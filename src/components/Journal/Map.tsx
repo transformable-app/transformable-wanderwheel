@@ -1,9 +1,9 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Compass, Route, Minus, Plus, LocateFixed, Bus, Music2, Bike, MapPin } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import road from './route.json'
 
-type Place = { name: string; point?: number[]; kind: string }
+type Place = { name: string; point?: number[]; kind: string; step?: boolean }
 type Props = {
   demo: boolean
   days: { city: string; center: number[] }[]
@@ -29,27 +29,48 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
     move([0, 0])
   }
   const mock = demo && (!local || index === 1)
+
+  const hasStepFlags = places.some((p) => typeof p.step === 'boolean')
+  const validPoint = (p: Place) =>
+    Array.isArray(p.point) &&
+    p.point.length === 2 &&
+    Number.isFinite(p.point[0]) &&
+    Number.isFinite(p.point[1])
+
+  const scheduledSteps = places.filter((p) => (hasStepFlags ? p.step : true) && validPoint(p))
+  const stepPoints =
+    scheduledSteps.length > 0
+      ? scheduledSteps.map((p) => p.point as [number, number])
+      : places.filter(validPoint).map((p) => p.point as [number, number])
+
+  const pointsKey = stepPoints.map((p) => p.join(',')).join(';')
+  const prevPointsRef = useRef(pointsKey)
+  useEffect(() => {
+    if (prevPointsRef.current !== pointsKey) {
+      prevPointsRef.current = pointsKey
+      reset()
+    }
+  }, [pointsKey])
+
   const points = [origin, ...days.map((d) => d.center)]
-  const bounds = !mock && !local && route?.length ? [...points, ...route] : points
+  const localPoints = stepPoints.length > 0 ? stepPoints : [days[index].center]
+  const bounds = local ? localPoints : !mock && route?.length ? [...points, ...route] : points
   const base = bounds.map((p) => project(p, 256))
   const range = (i: number) =>
     Math.max(...base.map((a) => a[i])) - Math.min(...base.map((a) => a[i]))
-  const level = Math.max(
-    1,
-    Math.min(
-      18,
-      (local
-        ? 14
-        : Math.min(
-            13,
-            Math.floor(Math.log2(Math.min(480 / (range(0) || 0.001), 215 / (range(1) || 0.001)))),
-          )) + zoom,
-    ),
-  )
+  const rx = range(0)
+  const ry = range(1)
+  const fitLevel =
+    rx > 0 || ry > 0
+      ? Math.floor(Math.log2(Math.min(rx > 0 ? 480 / rx : Infinity, ry > 0 ? 215 / ry : Infinity)))
+      : 14
+
+  const baseLevel = local ? Math.min(14, fitLevel) : Math.min(13, fitLevel)
+  const level = Math.max(1, Math.min(18, baseLevel + zoom))
   const size = 256 * 2 ** level
-  const center = local
-    ? project(days[index].center, size)
-    : [0, 1].map((i) => (Math.min(...base.map((p) => p[i])) + range(i) / 2) * 2 ** level)
+  const center = [0, 1].map(
+    (i) => (Math.min(...base.map((p) => p[i])) + range(i) / 2) * 2 ** level,
+  )
   const [cx, cy] = mock ? (local ? [1615, 1570] : [1391, 597]) : center
   const factor = mock ? (local ? 0.455 : 0.22) * 1.5 ** zoom : 1
   const pos = ([x, y]: number[]) => [
@@ -69,19 +90,21 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
     : mock
       ? road.cities
       : points.map((p) => project(p, size))
-  if (mock && local)
+  if (mock && local) {
+    const mockCoords: Record<string, number[]> = {
+      'The Loop': [1470, 1782],
+      'Chicago Riverfront': [1298, 1528],
+      'Millennium Park': [1610, 1660],
+      'Jazz at Navy Pier': [1990, 1380],
+      'River North market': [1440, 1320],
+      'Lakefront Trail North': [1837, 1300],
+    }
     places.forEach((p, i) => {
-      markers[i] = (
-        {
-          'The Loop': [1470, 1782],
-          'Chicago Riverfront': [1298, 1528],
-          'Millennium Park': [1610, 1660],
-          'Jazz at Navy Pier': [1990, 1380],
-          'River North market': [1440, 1320],
-          'Lakefront Trail North': [1837, 1300],
-        } as Record<string, number[]>
-      )[p.name]
+      if (mockCoords[p.name]) {
+        markers[i] = mockCoords[p.name]
+      }
     })
+  }
   return (
     <div className="atlas">
       <svg
@@ -205,8 +228,14 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
             key={i}
             aria-label={['Zoom in', 'Zoom out', 'Recenter'][i]}
             onClick={() => {
-              reset()
-              if (i !== 2) setZoom(Math.min(5, Math.max(mock ? 0 : -4, zoom + (i ? -1 : 1))))
+              if (i === 2) {
+                reset()
+              } else {
+                move([0, 0])
+                const minZ = mock ? 0 : 1 - baseLevel
+                const maxZ = mock ? 5 : 18 - baseLevel
+                setZoom((z) => Math.min(maxZ, Math.max(minZ, z + (i ? -1 : 1))))
+              }
             }}
           >
             <Icon size={18} />
