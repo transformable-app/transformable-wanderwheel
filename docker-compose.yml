@@ -1,0 +1,62 @@
+services:
+  app:
+    image: ${WANDERWHEEL_IMAGE:-ghcr.io/transformable-app/transformable-wanderwheel:latest}
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    ports:
+      - '3000:3000'
+    environment:
+      NODE_ENV: production
+      WANDERWHEEL_SHARING: ${WANDERWHEEL_SHARING:-false}
+      DATABASE_URL: mongodb://${MONGO_INITDB_ROOT_USERNAME:-transformable_wanderwheel}:${MONGO_INITDB_ROOT_PASSWORD:-change-me}@mongo:27017/${MONGO_DATABASE:-transformable_wanderwheel}?authSource=admin
+      PAYLOAD_SECRET: ${PAYLOAD_SECRET:?set PAYLOAD_SECRET}
+      # Prefer SERVER_URL for the public URL; otherwise require NEXT_PUBLIC_SERVER_URL
+      NEXT_PUBLIC_SERVER_URL: ${SERVER_URL:-${NEXT_PUBLIC_SERVER_URL:?set SERVER_URL or NEXT_PUBLIC_SERVER_URL}}
+      SERVER_URL: ${SERVER_URL:-}
+      CRON_SECRET: ${CRON_SECRET:?set CRON_SECRET}
+      PREVIEW_SECRET: ${PREVIEW_SECRET:?set PREVIEW_SECRET}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      NEXT_PUBLIC_RECAPTCHA_SITE_KEY: ${NEXT_PUBLIC_RECAPTCHA_SITE_KEY:-}
+      RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
+      NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+      NEXT_PUBLIC_SENTRY_RELEASE: ${NEXT_PUBLIC_SENTRY_RELEASE:-}
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      FIRECRAWL_BASE_URL: ${FIRECRAWL_BASE_URL:-}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      BUSINESS_PROFILE_SYNC_ENABLED: ${BUSINESS_PROFILE_SYNC_ENABLED:-false}
+      BUSINESS_PROFILE_SYNC_CRON: '${BUSINESS_PROFILE_SYNC_CRON:-0 */15 * * * *}'
+      BUSINESS_PROFILE_FETCH_TRANSPORT: ${BUSINESS_PROFILE_FETCH_TRANSPORT:-}
+      BUSINESS_PROFILE_GOOGLE_COOKIE: ${BUSINESS_PROFILE_GOOGLE_COOKIE:-}
+      BUSINESS_PROFILE_FIRECRAWL_TIMEOUT_MS: ${BUSINESS_PROFILE_FIRECRAWL_TIMEOUT_MS:-}
+      BUSINESS_PROFILE_FIRECRAWL_WAIT_FOR_MS: ${BUSINESS_PROFILE_FIRECRAWL_WAIT_FOR_MS:-}
+      BUSINESS_PROFILE_LOG_RAW_HTML: ${BUSINESS_PROFILE_LOG_RAW_HTML:-false}
+      BUSINESS_PROFILE_MEDIA_IMPORT_TIMEOUT_MS: ${BUSINESS_PROFILE_MEDIA_IMPORT_TIMEOUT_MS:-}
+      FFMPEG_PATH: ${FFMPEG_PATH:-ffmpeg}
+      FFPROBE_PATH: ${FFPROBE_PATH:-ffprobe}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - media_data:/app/public/media
+
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    command:
+      - --bind_ip_all
+      - --storageEngine=wiredTiger
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-transformable_wanderwheel}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-change-me}
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-transformable_wanderwheel}
+    volumes:
+      - mongo_data:/data/db
+
+volumes:
+  media_data:
+  mongo_data:

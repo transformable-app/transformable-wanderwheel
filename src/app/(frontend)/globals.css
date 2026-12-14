@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-size: unset;
+    font-weight: unset;
+  }
+
+  :root {
+    /* #fff5d0 - light cream */
+    --background: 47 100% 91%;
+    --foreground: 222.2 84% 4.9%;
+
+    --card: 45 100% 95%;
+    --card-foreground: 222.2 84% 4.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+
+    --primary: 222.2 47.4% 11.2%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 240 6% 80%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 222.2 84% 4.9%;
+
+    --radius: 0.2rem;
+
+    --success: 196 52% 74%;
+    --warning: 34 89% 85%;
+    --error: 10 100% 86%;
+
+    --font-body: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+    --font-heading: var(--font-anton), sans-serif;
+    --font-accent: var(--font-inter), Arial, Helvetica, sans-serif;
+
+    --header-background: 22 99% 60%;
+    --header-foreground: 0 0% 100%;
+    --header-link: 47 100% 91%;
+    --header-link-hover: 47 100% 91%;
+    --header-accent: 22 99% 60%;
+
+    --block-surface: 39 62% 83%;
+    --block-surface-foreground: 45 33% 9%;
+    --block-card-background: 22 95% 51%;
+    --block-card-foreground: 0 0% 100%;
+    --block-accent: 22 95% 51%;
+    --block-accent-foreground: 47 100% 91%;
+    --block-border: 38 35% 66%;
+    --block-tab-active: 21 100% 50%;
+    --block-tab-inactive: 44 100% 7%;
+    --block-tab-foreground: 42 50% 88%;
+    --block-step-orange: 23 96% 46%;
+    --block-step-teal: 175 84% 32%;
+    --block-step-green: 82 78% 27%;
+  }
+
+  [data-theme='dark'] {
+    /* Match footer bg #271d02 for seamless dark theme */
+    --background: 46 90% 8%;
+    --foreground: 43 33% 96%;
+
+    --card: 0 0% 4%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 0, 0%, 15%, 0.8;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+
+    --success: 196 100% 14%;
+    --warning: 34 51% 25%;
+    --error: 10 39% 43%;
+
+    --block-surface: 39 88% 8%;
+    --block-surface-foreground: 47 100% 91%;
+    --block-border: 41 32% 18%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground min-h-[100vh] flex flex-col;
+  }
+}
+
+/* Hero slider: fonts and sizing for Lexical rich text (prose disabled on this RichText) */
+.hero-slider-content h1 {
+  font-family: var(--font-heading), sans-serif;
+  color: hsl(var(--block-accent-foreground));
+  font-size: 3.5rem;
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+@media (min-width: 1024px) {
+  .hero-slider-content h1 {
+    font-size: 7.5rem;
+  }
+}
+.hero-slider-content p {
+  font-family: var(--font-accent), sans-serif;
+  font-weight: 700;
+  font-size: 1.5rem;
+  color: white;
+}
+
+.index-page-title {
+  font-family: var(--font-heading), sans-serif;
+  font-weight: 400;
+  font-size: clamp(3rem, 8vw, 100px);
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+html {
+  opacity: 0;
+}
+
+html[data-theme='dark'],
+html[data-theme='light'] {
+  opacity: initial;
+}

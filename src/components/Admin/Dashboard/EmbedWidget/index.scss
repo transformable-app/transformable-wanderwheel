@@ -1,0 +1,22 @@
+.dashboard-embed-widget {
+  height: 100%;
+  padding: var(--base);
+  border: 1px solid var(--theme-elevation-150);
+  border-radius: var(--border-radius-m);
+  background: var(--theme-elevation-0);
+
+  h3 {
+    margin: 0 0 calc(var(--base) * 0.75);
+  }
+
+  p {
+    color: var(--theme-elevation-600);
+    font-size: 0.9em;
+  }
+
+  iframe {
+    display: block;
+    width: 100%;
+    border: 0;
+  }
+}

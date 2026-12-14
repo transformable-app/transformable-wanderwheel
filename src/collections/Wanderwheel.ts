@@ -1,0 +1,266 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type {
+  CollectionAfterDeleteHook,
+  CollectionBeforeChangeHook,
+  CollectionBeforeValidateHook,
+  CollectionConfig,
+  Field,
+} from 'payload'
+import { adminOnly } from '@/access/adminOnly'
+import { line, zone } from '@/lib/wanderwheel/schema'
+import { z } from 'zod'
+
+const devAdmin: typeof adminOnly = ({ req }) =>
+  process.env.NODE_ENV === 'development' && adminOnly({ req })
+
+// Internal idempotency fields are assigned by the mobile API. Hidden so admins are not
+// blocked by required values they cannot produce; trips generates them when missing.
+const key: Field[] = [
+  { name: 'requestKey', type: 'text', unique: true, required: true, admin: { hidden: true } },
+  { name: 'digest', type: 'text', required: true, admin: { hidden: true } },
+]
+
+const assignTripKeys: CollectionBeforeValidateHook = ({ data, operation }) => {
+  if (operation === 'create' && data && !data.requestKey) {
+    data.requestKey = 'admin-' + randomUUID()
+    data.digest ??= createHash('sha256').update(data.requestKey).digest('hex')
+  }
+  return data
+}
+
+// Mobile clients write through compare-and-set on `revision`; bump it for admin edits so a
+// stale client gets REVISION_CONFLICT instead of silently overwriting the change.
+const bumpTripRevision: CollectionBeforeChangeHook = ({ data, operation, originalDoc, req }) => {
+  if (operation === 'update' && req.context.wanderwheel !== true)
+    data.revision = (originalDoc?.revision ?? 0) + 1
+  return data
+}
+
+const cascadeTripChildren: CollectionAfterDeleteHook = async ({ doc, req }) => {
+  for (const collection of ['stops', 'rides', 'trip-shares'] as const) {
+    const children = await req.payload.find({
+      collection,
+      depth: 0,
+      limit: 10000,
+      pagination: false,
+      overrideAccess: true,
+      req,
+      where: { trip: { equals: doc.id } },
+    })
+    for (const child of children.docs) {
+      await req.payload.delete({ collection, id: child.id, overrideAccess: true, req })
+    }
+  }
+  return doc
+}
+
+// Journals are written by the mobile API through compare-and-set updates. `adminManaged`
+// collections (trips) additionally let Admins create, edit and delete from the admin panel.
+const privateCollection = (
+  slug: string,
+  fields: Field[],
+  adminManaged = false,
+): CollectionConfig => ({
+  slug,
+  admin: {
+    group: 'Wanderwheel',
+    hidden: !adminManaged && process.env.NODE_ENV !== 'development',
+    defaultColumns:
+      slug === 'trips'
+        ? ['id', 'creator', 'updatedAt']
+        : slug === 'trip-shares'
+          ? ['trip', 'creator', 'expiresAt', 'revokedAt']
+          : ['trip', 'creator', 'dayId', 'at'],
+  },
+  graphQL: false,
+  access: {
+    admin: adminManaged ? adminOnly : devAdmin,
+    read: ({ req }) =>
+      req.context.wanderwheel === true || (adminManaged ? adminOnly({ req }) : devAdmin({ req })),
+    create: ({ req }) => req.context.wanderwheel === true || (adminManaged && adminOnly({ req })),
+    update: adminManaged ? adminOnly : () => false,
+    delete: adminManaged ? adminOnly : () => false,
+  },
+  hooks: adminManaged
+    ? {
+        beforeValidate: [assignTripKeys],
+        beforeChange: [bumpTripRevision],
+        afterDelete: [cascadeTripChildren],
+      }
+    : undefined,
+  fields: [
+    { name: 'creator', type: 'relationship', relationTo: 'users', required: true, index: true },
+    { name: 'revision', type: 'number', required: true, defaultValue: 1 },
+    {
+      name: 'body',
+      type: 'json',
+      required: true,
+      access: { read: ({ req }) => slug !== 'trip-shares' || req.context.wanderwheel === true },
+    },
+    ...fields,
+  ],
+})
+const parent: Field = {
+  name: 'trip',
+  type: 'relationship',
+  relationTo: 'trips',
+  required: true,
+  index: true,
+}
+const entry: Field[] = [
+  parent,
+  ...key,
+  { name: 'dayId', type: 'text', required: true, index: true },
+  { name: 'at', type: 'date', required: true, index: true },
+]
+export const wanderwheelCollections: CollectionConfig[] = [
+  privateCollection(
+    'trips',
+    [
+      ...key,
+      {
+        name: 'members',
+        type: 'array',
+        fields: [
+          { name: 'user', type: 'relationship', relationTo: 'users', required: true, index: true },
+          { name: 'role', type: 'select', options: ['editor', 'viewer'], required: true },
+        ],
+      },
+    ],
+    true,
+  ),
+  privateCollection('stops', entry),
+  privateCollection('rides', [
+    ...entry,
+    { name: 'stop', type: 'relationship', relationTo: 'stops', index: true },
+  ]),
+  privateCollection('trip-shares', [
+    parent,
+    {
+      name: 'recipients',
+      type: 'relationship',
+      relationTo: 'users',
+      hasMany: true,
+      index: true,
+      required: true,
+    },
+    { name: 'expiresAt', type: 'date', required: true },
+    { name: 'revokedAt', type: 'date' },
+    { name: 'observedAt', type: 'date' },
+  ]),
+  {
+    slug: 'discoveries',
+    admin: {
+      group: 'Wanderwheel',
+      useAsTitle: 'title',
+      defaultColumns: ['title', 'kind', 'startsAt', '_status'],
+    },
+    access: {
+      create: adminOnly,
+      update: adminOnly,
+      delete: adminOnly,
+      read: ({ req }) => adminOnly({ req }) || { _status: { equals: 'published' } },
+    },
+    versions: { drafts: true },
+    fields: [
+      { name: 'title', type: 'text', required: true, maxLength: 100 },
+      { name: 'kind', type: 'select', options: ['stop', 'trail', 'camp', 'event'], required: true },
+      { name: 'summary', type: 'textarea' },
+      { name: 'point', type: 'point', index: true, required: true },
+      {
+        name: 'timeZone',
+        type: 'text',
+        required: true,
+        validate: (v: unknown) => zone.safeParse(v).success || 'Invalid time zone',
+      },
+      { name: 'image', type: 'upload', relationTo: 'media' },
+      { name: 'sourceUrl', type: 'text' },
+      { name: 'attribution', type: 'text' },
+      { name: 'externalId', type: 'text', index: true },
+      { name: 'rank', type: 'number', defaultValue: 0 },
+      ...(['startsAt', 'endsAt'] as const).map((name): Field => ({
+        name,
+        type: 'date',
+        index: true,
+        admin: {
+          condition: (data) => data.kind === 'event',
+          date: { pickerAppearance: 'dayAndTime' },
+        },
+      })),
+      {
+        name: 'difficulty',
+        type: 'select',
+        options: ['easy', 'moderate', 'hard'],
+        admin: { condition: (d) => d.kind === 'trail' },
+      },
+      {
+        name: 'surface',
+        type: 'select',
+        options: ['paved', 'gravel', 'dirt', 'mixed'],
+        admin: { condition: (d) => d.kind === 'trail' },
+      },
+      {
+        name: 'trailTags',
+        type: 'select',
+        hasMany: true,
+        options: ['scenic', 'riverfront', 'family', 'loop', 'shaded', 'climbing', 'bike', 'hike'],
+        admin: { condition: (d) => d.kind === 'trail' },
+      },
+      { name: 'distanceM', type: 'number', min: 1 },
+      { name: 'gainM', type: 'number', min: 0 },
+      {
+        name: 'route',
+        type: 'json',
+        validate: (v: unknown) => !v || line.safeParse(v).success || 'Expected GeoJSON LineString',
+      },
+      {
+        name: 'profile',
+        type: 'json',
+        validate: (v: unknown) =>
+          !v ||
+          z
+            .array(z.tuple([z.number().nonnegative(), z.number()]))
+            .refine((a) => a.every(([x], i) => !i || x > a[i - 1][0]))
+            .safeParse(v).success ||
+          'Expected ascending [distance, elevation] pairs',
+      },
+    ],
+    hooks: {
+      beforeValidate: [
+        ({ data, originalDoc }) => {
+          const d = { ...originalDoc, ...data }
+          if (
+            d._status === 'published' &&
+            ((d.kind === 'event' && !(Date.parse(d.endsAt) > Date.parse(d.startsAt))) ||
+              (d.kind === 'trail' && (!d.distanceM || !d.difficulty)) ||
+              (d.sourceUrl && !d.attribution))
+          )
+            throw new Error('Check event times, trail stats and source attribution')
+          return data
+        },
+      ],
+    },
+  },
+  {
+    slug: 'wanderwheel-cache',
+    admin: { hidden: true },
+    graphQL: false,
+    access: {
+      create: () => false,
+      read: () => false,
+      update: () => false,
+      delete: () => false,
+    },
+    fields: [
+      { name: 'cacheKey', type: 'text', required: true, unique: true, index: true },
+      {
+        name: 'kind',
+        type: 'select',
+        options: ['route', 'places', 'place-detail', 'gemini', 'osm'],
+        required: true,
+      },
+      { name: 'payload', type: 'json', required: true },
+      { name: 'expiresAt', type: 'date', required: true, index: true },
+    ],
+  },
+]

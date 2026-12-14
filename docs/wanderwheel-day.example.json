@@ -1,0 +1,98 @@
+{
+  "apiVersion": "1",
+  "trip": {
+    "id": "trip-phl-tacoma",
+    "title": "Philadelphia to Tacoma",
+    "origin": "Philadelphia, PA",
+    "destination": "Tacoma, WA",
+    "startDate": "2026-06-15",
+    "endDate": "2026-06-24",
+    "dayCount": 10,
+    "currentDayId": "day-chicago",
+    "myRole": "owner",
+    "plannedDistanceM": 4565709,
+    "traveledDistanceM": 1223101,
+    "revision": 3
+  },
+  "day": {
+    "id": "day-chicago",
+    "number": 2,
+    "date": "2026-06-16",
+    "city": "Chicago",
+    "region": "IL",
+    "timeZone": "America/Chicago",
+    "center": [-87.63, 41.89],
+    "sceneKey": "chicago"
+  },
+  "timeline": [
+    {
+      "id": "stop-loop",
+      "kind": "stop",
+      "name": "The Loop",
+      "scheduledAt": "2026-06-16T14:30:00Z",
+      "visitedAt": "2026-06-16T14:30:00Z",
+      "status": "logged",
+      "point": [-87.6298, 41.8819],
+      "discoveryId": null,
+      "note": null,
+      "revision": 2
+    },
+    {
+      "id": "stop-riverfront",
+      "kind": "trail",
+      "name": "Chicago Riverfront",
+      "scheduledAt": "2026-06-16T15:30:00Z",
+      "visitedAt": null,
+      "status": "planned",
+      "point": [-87.6376, 41.887],
+      "discoveryId": "trail-riverfront",
+      "distanceM": 4023,
+      "note": null,
+      "revision": 1
+    },
+    {
+      "id": "stop-millennium",
+      "kind": "stop",
+      "name": "Millennium Park",
+      "scheduledAt": "2026-06-16T17:30:00Z",
+      "visitedAt": null,
+      "status": "planned",
+      "point": [-87.6226, 41.8826],
+      "discoveryId": "place-millennium",
+      "note": "Lunch by the gardens.",
+      "revision": 1
+    },
+    {
+      "id": "stop-jazz",
+      "kind": "event",
+      "name": "Jazz at Navy Pier",
+      "scheduledAt": "2026-06-17T00:00:00Z",
+      "visitedAt": null,
+      "status": "planned",
+      "point": [-87.605, 41.8917],
+      "discoveryId": "event-jazz",
+      "note": null,
+      "revision": 1
+    }
+  ],
+  "nearby": [
+    {
+      "id": "trail-riverfront",
+      "kind": "trail",
+      "name": "Chicago Riverfront",
+      "point": [-87.6376, 41.887],
+      "difficulty": "easy",
+      "distanceM": 4023,
+      "gainM": 11
+    },
+    {
+      "id": "event-jazz",
+      "kind": "event",
+      "name": "Jazz at Navy Pier",
+      "point": [-87.605, 41.8917],
+      "startsAt": "2026-06-17T00:00:00Z",
+      "endsAt": "2026-06-17T02:00:00Z"
+    }
+  ],
+  "nearbyStatus": "ok"
+}

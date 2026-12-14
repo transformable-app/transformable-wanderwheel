@@ -1,0 +1,245 @@
+// Portable fetch client. Only type imports, no server dependencies in the native bundle.
+import type { infer as Infer } from 'zod'
+import type * as S from './schema'
+type Trip = Infer<typeof S.details>
+type Summary = Omit<Trip, 'days' | 'route'> & {
+  id: string
+  revision: number
+  myRole: 'owner' | 'editor' | 'viewer'
+  dayCount: number
+  startDate: string
+  endDate: string
+  destination: string
+}
+type Entry = Infer<typeof S.savedStop> & {
+  id: string
+  revision: number
+  status: 'logged' | 'planned'
+}
+type Card = {
+  id: string
+  name: string
+  kind: Entry['kind']
+  point: [number, number]
+  distanceM?: number | null
+  startsAt?: string | null
+}
+type Page<T> = { docs: T[]; page: number; limit: number; totalDocs: number; hasNextPage: boolean }
+type Ride = Infer<typeof S.ride> & { id: string; kind: 'ride' }
+export class MobileError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+  ) {
+    super(code)
+  }
+}
+export function wanderwheel(origin: string, token?: () => Promise<string>) {
+  async function request<T>(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    revision?: number,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const res = await fetch(origin.replace(/\/$/, '') + '/api/mobile/v1' + path, {
+      method,
+      signal,
+      credentials: token ? 'omit' : 'same-origin',
+      headers: {
+        ...(token ? { Authorization: 'JWT ' + (await token()) } : {}),
+        'Content-Type': 'application/json',
+        ...(revision ? { 'If-Match': '"' + revision + '"' } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const data = res.status === 204 ? undefined : await res.json()
+    if (!res.ok) throw new MobileError(res.status, data?.error?.code ?? 'REQUEST_FAILED')
+    return data
+  }
+  const segment = encodeURIComponent
+  return {
+    config: () => request<{ apiVersion: string; capabilities: Record<string, boolean> }>('/config'),
+    geocode: (query: string, signal?: AbortSignal) =>
+      request<{ results: S.PlaceMatch[] }>(
+        '/geocode?' + new URLSearchParams({ query }),
+        'GET',
+        undefined,
+        undefined,
+        signal,
+      ),
+    directions: (points: [number, number][], signal?: AbortSignal) =>
+      request<{ route: NonNullable<Trip['route']>; distanceM: number; durationS: number }>(
+        '/directions',
+        'POST',
+        { points },
+        undefined,
+        signal,
+      ),
+    suggestRoute: (body: Infer<typeof S.routeSuggestInput>, signal?: AbortSignal) =>
+      request<{
+        title: string
+        origin: string
+        originPoint: [number, number]
+        days: Trip['days']
+        route: NonNullable<Trip['route']>
+        plannedDistanceM: number
+        durationS: number
+        rationale: string
+      }>('/routes/suggest', 'POST', body, undefined, signal),
+    placeDetails: (placeId: string, signal?: AbortSignal) =>
+      request<{
+        placeId: string
+        name: string
+        address?: string
+        point: [number, number]
+        types?: string[]
+        rating?: number
+        websiteUri?: string
+        editorialSummary?: string
+      }>('/places/' + segment(placeId), 'GET', undefined, undefined, signal),
+    trips: (page = 1) => request<Page<Summary>>('/trips?page=' + page),
+    create: (body: Infer<typeof S.tripCreate>) => request<Summary>('/trips', 'POST', body),
+    nearby: (lng: number, lat: number, date: string, timeZone: string, kind = 'all', page = 1) =>
+      request<Page<Card>>(
+        '/nearby?' +
+          new URLSearchParams({
+            lng: String(lng),
+            lat: String(lat),
+            date,
+            timeZone,
+            kind,
+            page: String(page),
+          }),
+      ),
+    discovery: (id: string) =>
+      request<
+        Card & {
+          route?: Trip['route'] | null
+          summary?: string | null
+          profile?: number[][] | null
+        }
+      >('/discoveries/' + segment(id)),
+    trip: (id: string) => {
+      const path = '/trips/' + segment(id)
+      return {
+        read: () =>
+          request<
+            Summary & Pick<Trip, 'days'> & { members: { user: string; role: Summary['myRole'] }[] }
+          >(path),
+        route: () =>
+          request<Summary & { waypoints: [number, number][]; route: Trip['route'] | null }>(
+            path + '/route',
+          ),
+        edit: (body: Infer<typeof S.tripPatch>, rev: number) =>
+          request<Summary>(path, 'PATCH', body, rev),
+        members: (body: Infer<typeof S.members>, rev: number) =>
+          request<Summary>(path + '/members', 'PUT', body, rev),
+        day: (key: string) =>
+          request<{
+            trip: Summary
+            day: Trip['days'][number] & { number: number }
+            timeline: Entry[]
+            nearby: Card[]
+            nearbyStatus: 'ok' | 'unavailable'
+          }>(path + '/days/' + segment(key)),
+        stop: (body: Infer<typeof S.stopCreate>) => request<Entry>(path + '/stops', 'POST', body),
+        editStop: (key: string, body: Infer<typeof S.stopPatch>, rev: number) =>
+          request<Entry>(path + '/stops/' + segment(key), 'PATCH', body, rev),
+        ride: (body: Infer<typeof S.ride>) => request<Ride>(path + '/rides', 'POST', body),
+        logbook: (page = 1) =>
+          request<Page<Ride | Entry> & { rideCount: number; totalRideDistanceM: number }>(
+            path + '/logbook?page=' + page,
+          ),
+        fuelStops: (body?: Infer<typeof S.fuelStopsInput>, signal?: AbortSignal) =>
+          request<{
+            totalDistanceM: number
+            targets: Array<{
+              targetIndex: number
+              targetDistanceM: number
+              projectedTankFraction: number
+              targetPoint: [number, number]
+              stations: Array<{
+                placeId: string
+                name: string
+                address?: string
+                point: [number, number]
+                distanceFromTargetM: number
+              }>
+            }>
+          }>(path + '/fuel-stops', 'POST', body || {}, undefined, signal),
+        suggestStops: (
+          params?: { dayId?: string; kind?: string; q?: string; limit?: number },
+          signal?: AbortSignal,
+        ) =>
+          request<{
+            dayId: string
+            center: [number, number]
+            suggestions: Array<{
+              source: 'catalog' | 'google_places'
+              discoveryId?: string
+              placeId?: string
+              name: string
+              kind: string
+              point: [number, number]
+              summary?: string
+              address?: string
+              rating?: number
+              distanceFromCenterM?: number
+            }>
+          }>(
+            path +
+              '/suggest-stops?' +
+              new URLSearchParams(
+                Object.entries(params || {})
+                  .filter(([_, v]) => v !== undefined)
+                  .map(([k, v]) => [k, String(v)]),
+              ),
+            'GET',
+            undefined,
+            undefined,
+            signal,
+          ),
+        suggestTrails: (
+          dayId: string,
+          body?: Infer<typeof S.trailRecommendInput>,
+          signal?: AbortSignal,
+        ) =>
+          request<{
+            dayId: string
+            center: [number, number]
+            trails: Array<{
+              id: string
+              name: string
+              difficulty: string
+              distanceM?: number
+              gainM?: number
+              surface?: string
+              trailTags?: string[]
+              point: [number, number]
+              summary?: string
+              distanceFromCenterM: number
+              matchReason?: string
+            }>
+          }>(path + '/days/' + segment(dayId) + '/suggest-trails', 'POST', body || {}, undefined, signal),
+        share: (body: Infer<typeof S.share>) =>
+          request<{ id: string; expiresAt: string }>(path + '/shares', 'POST', body),
+        shares: () =>
+          request<Page<{ id: string; senderId: string; expiresAt: string }>>(path + '/shares'),
+        location: (key: string) =>
+          request<{
+            location: [number, number] | null
+            expiresAt: string
+            observedAt?: string | null
+          }>(path + '/shares/' + segment(key) + '/location'),
+        send: (key: string, body: Infer<typeof S.sample>) =>
+          request<{ observedAt: string }>(
+            path + '/shares/' + segment(key) + '/location',
+            'PUT',
+            body,
+          ),
+        revoke: (key: string) => request<void>(path + '/shares/' + segment(key), 'DELETE'),
+      }
+    },
+  }
+}

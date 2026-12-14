@@ -1,0 +1,32 @@
+.sync-business-profiles-all {
+  box-sizing: border-box;
+  display: inline-grid;
+  gap: 0;
+  justify-items: start;
+  margin-bottom: calc(var(--base) * 1.25);
+  /* Match template horizontal inset (see @payloadcms/ui app.scss --gutter-h) */
+  padding-inline: var(--gutter-h);
+  width: 100%;
+  max-width: 100%;
+}
+
+.sync-business-profiles-all__button {
+  width: auto !important;
+  margin-top: 0 !important;
+  margin-bottom: 5px !important;
+}
+
+.sync-business-profiles-all__message {
+  font-size: 0.875rem;
+  margin: 0;
+  max-width: min(36rem, 100%);
+  text-wrap: balance;
+}
+
+.sync-business-profiles-all__message--ok {
+  color: var(--theme-success-500);
+}
+
+.sync-business-profiles-all__message--failed {
+  color: var(--theme-error-500);
+}
