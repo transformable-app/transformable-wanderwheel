@@ -48,11 +48,15 @@ export const details = z
   )
 export const tripPatch = z.strictObject(details.shape).omit({ days: true }).partial()
 const clientId = z.uuid()
-export const tripCreate = z.strictObject({
-  clientId,
-  autoPlan: z.boolean().optional(),
-  ...details.shape,
-})
+export const tripCreate = z
+  .strictObject({
+    clientId,
+    autoPlan: z.boolean().optional(),
+    ...details.shape,
+  })
+  .refine((t) => t.days.every((d) => isCurrentOrFutureDate(d.date, d.timeZone)), {
+    message: 'Trip days must be today or in the future',
+  })
 const common = { name, dayId: name, note: z.string().max(4000).nullable().optional() }
 const instant = z.iso.datetime()
 const mediaIds = z.array(id).max(20).refine((ids) => new Set(ids).size === ids.length).optional()
@@ -95,6 +99,9 @@ export const share = z.strictObject({
   durationMinutes: z.union([z.literal(60), z.literal(240), z.literal(1440)]),
 })
 export const sample = z.strictObject({ point, observedAt: instant })
+export function isCurrentOrFutureDate(date: string, timeZone: string, now = new Date()) {
+  return date >= localDate(now.toISOString(), timeZone)
+}
 export function localDate(at: string, timeZone: string) {
   return new Intl.DateTimeFormat('sv-SE', {
     timeZone,

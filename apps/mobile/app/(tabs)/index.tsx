@@ -23,16 +23,63 @@ import { Poster } from '@/components/Poster'
 import { DayStrip } from '@/components/DayStrip'
 import { TimelineEntry } from '@/components/TimelineEntry'
 import { JournalMap } from '@/components/JournalMap'
+import { OfflineBanner } from '@/components/OfflineBanner'
+import { TripModals, type TripModalState } from '@/components/TripModals'
 import { landscape } from '@web/components/Journal/scene'
 
 export default function TodayScreen() {
   const [visit, replay] = React.useReducer((value: number) => value + 1, 0)
+  const [modal, setModal] = React.useState<TripModalState>(null)
   useFocusEffect(React.useCallback(() => { replay() }, []))
   const { mode, colors, toggle } = useTheme()
-  const { title, origin, days, dayIndex, setDayIndex, timeline } = useTrip()
+  const {
+    title,
+    origin,
+    days,
+    route,
+    dayIndex,
+    setDayIndex,
+    timeline,
+    plannedDistanceM,
+    traveledDistanceM,
+  } = useTrip()
+  const milesTraveled = Math.round(traveledDistanceM / 1609.344).toLocaleString('en-US')
+  const milesToGo = Math.max(
+    0,
+    Math.round((plannedDistanceM - traveledDistanceM) / 1609.344),
+  ).toLocaleString('en-US')
   const currentDay = days[dayIndex] ?? days[0]
-  const { scene, variation } = landscape(currentDay.city, currentDay.center)
-  const { weather, sky } = useWeather(currentDay.center)
+  const startDate = days[0]?.date
+  const startLabel = React.useMemo(() => {
+    if (!startDate) return null
+    const parsed = new Date(`${startDate}T00:00:00Z`)
+    if (Number.isNaN(parsed.getTime())) return `Starts ${startDate}`
+    const formatted = parsed.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
+    const today = new Date().toISOString().slice(0, 10)
+    if (startDate === today) return `Starts today`
+    return startDate > today ? `Starts ${formatted}` : `Started ${formatted}`
+  }, [startDate])
+  const schedule = timeline.filter(
+    (item) => (!item.dayId || item.dayId === currentDay.id) && item.kind !== 'ride',
+  )
+  const firstVisit = schedule.find(
+    (item) => !/^(Gas ·|Scenic break ·|Explore )/.test(item.name),
+  )
+  const dayLabel = firstVisit
+    ? `Day ${dayIndex + 1} via ${firstVisit.name}`
+    : currentDay.label
+  const focus = schedule[0]
+  const point =
+    focus?.point?.length === 2 && focus.point.every(Number.isFinite)
+      ? focus.point
+      : currentDay.center
+  const { scene, variation } = landscape(currentDay.city, point, focus?.name)
+  const { weather, sky } = useWeather(point)
   const WeatherIcon = weather
     ? {
         clear: weather.night ? Moon : Sun,
@@ -61,6 +108,8 @@ export default function TodayScreen() {
           </TouchableOpacity>
         </View>
 
+        <OfflineBanner />
+
         {/* Hero Poster */}
         <View style={[styles.hero, { backgroundColor: colors.hero }]}>
           <Poster
@@ -74,17 +123,21 @@ export default function TodayScreen() {
           <View style={styles.heroOverlay}>
             <Text style={[styles.heroKicker, { color: colors.rust, fontFamily: fonts.body }]}>
               DAY {dayIndex + 1} OF {days.length} · {title.toUpperCase()}
+              {startLabel ? ` · ${startLabel.toUpperCase()}` : ''}
             </Text>
             <Text style={[styles.heroTitle, { color: colors.ink, fontFamily: fonts.display }]}>
-              {currentDay.city}
+              {dayLabel ?? currentDay.city}
             </Text>
             <View style={styles.weatherRow}>
               <WeatherIcon size={13} color={colors.dim} />
               <Text style={[styles.heroSub, { color: colors.dim, fontFamily: fonts.body }]}>
-                {currentDay.region} · {currentDay.date}
+                {focus?.name || currentDay.city} · {currentDay.date}
                 {weather ? ` · ${weather.temp}°F · ${weather.kind}` : ''}
               </Text>
             </View>
+            <Text style={[styles.heroSub, { color: colors.dim, fontFamily: fonts.body }]}>
+              {milesTraveled} miles traveled · {milesToGo} to go
+            </Text>
           </View>
         </View>
 
@@ -93,13 +146,17 @@ export default function TodayScreen() {
 
         {/* Quick Actions */}
         <View style={styles.actions}>
-          <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.rust }]}>
+          <TouchableOpacity
+            onPress={() => setModal({ kind: 'add-stop' })}
+            style={[styles.actionBtn, { backgroundColor: colors.rust }]}
+          >
             <Plus size={18} color="#ffffff" />
             <Text style={[styles.actionLabel, { color: '#ffffff', fontFamily: fonts.body }]}>
               Add Stop
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
+            onPress={() => setModal({ kind: 'log-ride' })}
             style={[styles.actionBtn, { backgroundColor: colors.surface, borderColor: colors.rule, borderWidth: 1 }]}
           >
             <Bike size={18} color={colors.rust} />
@@ -115,7 +172,12 @@ export default function TodayScreen() {
             Today’s Journal
           </Text>
           {timeline.map((item, i) => (
-            <TimelineEntry key={item.id} item={item} showConnector={i > 0} />
+            <TimelineEntry
+              key={item.id}
+              item={item}
+              showConnector={i > 0}
+              onPress={() => setModal({ kind: 'details', item })}
+            />
           ))}
         </View>
 
@@ -129,10 +191,16 @@ export default function TodayScreen() {
             index={dayIndex}
             places={timeline}
             origin={origin}
+            route={route}
             onSelectDay={setDayIndex}
+            onSelectPlace={(i) => {
+              const item = timeline[i]
+              if (item) setModal({ kind: 'details', item })
+            }}
           />
         </View>
       </ScrollView>
+      <TripModals modal={modal} onChangeModal={setModal} />
     </SafeAreaView>
   )
 }

@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react'
 import { AccessibilityInfo } from 'react-native'
-import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg'
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg'
 import Animated, {
   Easing,
   useAnimatedProps,
@@ -174,60 +174,223 @@ export function Poster({
     />
   )
 
+  const gradId = React.useId().replace(/:/g, '') + 'sky'
+
   return (
-    <Svg width={width} height={height} viewBox="0 0 600 240" preserveAspectRatio="xMidYMid slice">
-      <Rect width={600} height={240} fill={sky} />
+    <Svg width={width} height={height} viewBox="0 0 600 240" preserveAspectRatio="xMidYMax slice">
+      <Defs>
+        <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={sky} />
+          <Stop
+            offset="0.72"
+            stopColor={night ? '#836279' : cloudy ? '#ffe1ae' : '#ffedb5'}
+          />
+        </LinearGradient>
+      </Defs>
+      <Path fill={`url(#${gradId})`} d="M0 0H600V240H0Z" />
+
+      {/* Stars */}
+      {night &&
+        !cloudy &&
+        Array.from({ length: 39 }, (_, i) => (
+          <Circle
+            key={i}
+            fill="#fff4c1"
+            cx={(i * 137) % 600}
+            cy={10 + ((i * 31) % 99)}
+            r={i % 3 === 1 ? 1.6 : 0.8}
+          />
+        ))}
 
       {/* Sun or Moon + Halo */}
-      {kind === 'clear' || kind === 'neutral' ? (
+      {!cloudy && kind !== 'neutral' && (
         <AnimatedG animatedProps={glowProps}>
-          <Circle cx={353 + variation} cy={79} r={54} fill={night ? '#fff4ca' : '#f96c39'} opacity={0.18} />
-          <Circle cx={353 + variation} cy={79} r={28} fill={night ? '#fff4ca' : '#ffcf62'} />
+          <Circle
+            cx={353 + variation}
+            cy={79}
+            r={night ? 27 : 48}
+            fill={night ? '#fff4ca' : '#f96c39'}
+          />
         </AnimatedG>
-      ) : null}
+      )}
 
       {/* Drifting Clouds */}
-      <AnimatedG animatedProps={cloudProps} opacity={cloudy ? 0.55 : 0.35}>
-        <Path
-          d="M80 68 Q110 42 148 56 Q178 36 212 58 Q236 52 248 72 Z"
-          fill={night ? '#52617a' : '#fff5df'}
-        />
-        <Path
-          d="M360 54 Q395 28 432 46 Q464 26 496 48 Q524 44 538 64 Z"
-          fill={night ? '#52617a' : '#fff5df'}
-        />
-      </AnimatedG>
+      {kind !== 'clear' && (
+        <AnimatedG
+          animatedProps={cloudProps}
+          fill={night ? '#52617a' : rain ? '#486577' : '#fff5df'}
+          opacity={cloudy ? 0.72 : 0.85}
+        >
+          {Array.from({ length: cloudy ? 10 : 3 }, (_, i) => (
+            <Path
+              key={i}
+              transform={`translate(${100 + ((i * 181) % 520)} ${28 + ((i * 19) % 65)}) scale(${cloudy ? 1.3 : 0.94})`}
+              d="M-110 0l26-5h31l15-8 12 1 17-10h24l22 14h18l14 6 30 2Z"
+            />
+          ))}
+        </AnimatedG>
+      )}
 
       {/* Lightning */}
       {kind === 'storm' && (
         <AnimatedG animatedProps={boltProps}>
-          <Path d="M430 40 L412 88 L428 88 L414 134 L444 76 L426 76 Z" fill="#ffe582" />
+          <Path d="M337 31l-25 40h14l-11 26 36-41h-17l16-25Z" fill="#ffe582" />
         </AnimatedG>
       )}
 
-      {/* Far & Mid Terrain */}
-      <Path
-        d="M0 155 Q110 115 230 148 T460 132 T600 150 V240 H0 Z"
-        fill={far}
-      />
-      <Path
-        d="M0 175 Q140 142 290 168 T600 158 V240 H0 Z"
-        fill={mid}
-      />
-
-      {/* City / Water / Trees */}
-      {city && (
-        <Path
-          d="M65 170 V126 H90 V170 M98 170 V106 H128 V170 M136 170 V134 H162 V170 M440 170 V116 H468 V170 M476 170 V138 H504 V170"
-          fill={near}
-          opacity={0.78}
-        />
+      {/* City Skylines or Rural/Mountain Terrain */}
+      {city ? (
+        <G>
+          {[0, 1].map((row) => (
+            <G key={row} fill={row ? mid : far}>
+              {Array.from({ length: 29 }, (_, i) => {
+                const x = i * 23 - 5 + row * 5
+                const h =
+                  19 +
+                  ((i * 43 + variation + 40 + scene * 17 + row * 29) %
+                    (row ? 44 : scene === 2 ? 84 : 61))
+                return (
+                  <G key={i}>
+                    <Path d={`M${x} 155v-${h}h${15 + (i % 13)}v${h}Z`} />
+                    {Array.from({ length: Math.floor(h / 9) }, (_2, j) => (
+                      <Path
+                        key={j}
+                        d={`M${x + 4} ${161 - h + j * 9}h10`}
+                        stroke={night ? '#ffd684' : '#fcd7a2'}
+                        strokeWidth={2}
+                        strokeDasharray="3 3"
+                        opacity={(i + j) % 3 === 1 ? 0.7 : 0.27}
+                      />
+                    ))}
+                  </G>
+                )
+              })}
+            </G>
+          ))}
+          {scene === 2 && (
+            <G fill={near}>
+              <Path d="M171 155V90h12V55h9V36h27v38h10v29h12v52ZM398 155l9-102h22l11 102ZM471 153V84h10V64h16v20h10v69Z" />
+              <Path
+                d="M198 38V8m14 30V12m198 45V27m16 30V27M489 64V47"
+                stroke={near}
+                strokeWidth={3}
+              />
+              <Path
+                d="M408 57l22 25-27 28 30 26M428 56l-23 26 29 28-33 26M191 41v86m16-86v98m14-52v46"
+                stroke={night ? '#e3b96c' : '#95b4a6'}
+                opacity={0.58}
+                strokeWidth={2}
+                fill="none"
+              />
+            </G>
+          )}
+          {scene === 1 && (
+            <Path
+              fill={near}
+              d="M268 152V82h10V59h11V42l8-17 8 17v17h11v23h9v70Z"
+            />
+          )}
+          {scene === 3 && (
+            <Path
+              fill={near}
+              d="M167 153V99h20V82h9q0-26 26-36v-9h5v9q26 10 26 36h9v17h20v54Z"
+            />
+          )}
+          {scene === 9 && (
+            <Path d="M184 150V64h26v86m-29-86 16-29 16 29" fill={near} />
+          )}
+        </G>
+      ) : (
+        <G>
+          <Path
+            fill={far}
+            transform={`translate(${(scene - 6) * 12 + variation} 0)`}
+            d={
+              scene === 4
+                ? 'M-120 127Q40 83 160 130T442 115T720 140V220H-120Z'
+                : scene === 5 || scene === 6
+                  ? 'M-100 160L110 116L150 59H227L240 104L312 128L379 80L449 74L478 114L544 88H720V210H-100Z'
+                  : 'M-100 155L94 81L149 93L228 26L275 68L300 61L351 107L420 57L490 108L540 74L720 129V220H-100Z'
+            }
+          />
+          {scene >= 7 && (
+            <Path
+              transform={`translate(${(scene - 6) * 12 + variation} 0)`}
+              d="M165 80L228 26L275 68L239 51L243 65L224 47L196 76L206 57ZM392 77L420 57L450 79L418 68Z"
+              fill="#fff2d5"
+            />
+          )}
+          <Path
+            fill={mid}
+            d="M0 85L115 72L205 120L319 97L362 131L451 105L600 77V205H0Z"
+          />
+          {scene === 4 &&
+            [190, 455, 511].map((x, i) => (
+              <G
+                key={x}
+                transform={`translate(${x} ${78 + i * 7})`}
+                stroke={near}
+                strokeWidth={4}
+              >
+                <Path d="M0 0v84M0 0v-43M0 0l38 21M0 0l-38 21" />
+              </G>
+            ))}
+          {Array.from({ length: 50 }, (_, i) =>
+            tree(i * 13, 160, 9 + Math.sin(i * 5 + variation) * 9 + Math.abs(i - 25) * 1.5, i),
+          )}
+        </G>
       )}
-      {water && <Rect x={0} y={182} width={600} height={24} fill={night ? '#1a2f46' : '#6c989e'} opacity={0.55} />}
 
-      {/* Foreground Ground */}
-      <Rect x={0} y={200} width={600} height={40} fill={near} />
-      {[56, 92, 515, 554].map((x, i) => tree(x, 205, 58 + (i % 2) * 18, i))}
+      {/* Water / Meadow / Snow Band */}
+      <Path
+        fill={water ? (night ? '#344e62' : '#61a6a2') : snow ? '#fff6e0' : '#9baf7d'}
+        d="M0 150H600V205H0Z"
+      />
+      {water &&
+        Array.from({ length: 30 }, (_, i) => (
+          <Path
+            key={i}
+            d={`M${(i * 73) % 600} ${154 + ((i * 7) % 33)}h${13 + ((i * 17) % 72)}`}
+            stroke="#ffe7b5"
+            opacity={0.55}
+            strokeWidth={2}
+          />
+        ))}
+      {scene === 2 && (
+        <G stroke={night ? '#ae593e' : '#ae482c'} fill="none">
+          <Path d="M0 146H600M0 162H600" strokeWidth={6} />
+          <Path d={'M0 160' + 'l15 -14 15 14'.repeat(20)} strokeWidth={3} />
+          <Path d="M176 164v21m266-21v23M512 164v24" strokeWidth={12} />
+        </G>
+      )}
+      {!city &&
+        [99, 139, 503, 552, 594].map((x, i) =>
+          tree(x + variation / 2, 201, [120, 163, 95, 162, 205][i], i),
+        )}
+
+      {/* Fog Mist */}
+      {kind === 'fog' &&
+        [94, 121, 147].map((y) => (
+          <Rect
+            key={y}
+            y={y}
+            x={-40}
+            width={680}
+            height={21}
+            fill="#e3eeee"
+            opacity={0.5}
+          />
+        ))}
+
+      {/* Foreground Road */}
+      <Path
+        fill={snow ? '#e3edf2' : night ? '#263246' : rain ? '#567276' : '#c6895b'}
+        d="M0 188L600 180V240H0Z"
+      />
+      <Path
+        fill={snow ? 'white' : night ? '#606071' : '#f9ce90'}
+        d="M0 217L600 207V212L0 228ZM346 237L600 220V223Z"
+      />
 
       {/* Rain / Snow */}
       {(rain || snow) && (

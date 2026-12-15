@@ -4,6 +4,7 @@ import { Bike, Compass, Fuel, Sparkles } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
 import { useTrip } from '@/lib/TripContext'
+import { OfflineBanner } from '@/components/OfflineBanner'
 
 const CATEGORIES = [
   { id: 'nearby', label: 'Nearby', icon: Compass },
@@ -21,11 +22,12 @@ export default function ExploreScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.paper }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
+        <OfflineBanner />
         <Text style={[styles.kicker, { color: colors.rust, fontFamily: fonts.body }]}>
           EXPLORE AROUND
         </Text>
         <Text style={[styles.title, { color: colors.ink, fontFamily: fonts.display }]}>
-          {currentDay.city}
+          {currentDay.label ?? currentDay.city}
         </Text>
 
         <View style={styles.pills}>

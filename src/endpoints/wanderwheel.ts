@@ -114,28 +114,40 @@ async function maybeQueueTripEnrichment(
   }
 }
 
+function capabilitiesSnapshot() {
+  return {
+    trips: true,
+    rides: true,
+    sharing: sharing(),
+    directions: hasGoogleMapsApiKey(),
+    places: hasPlacesApiKey(),
+    fuelStops: hasGoogleMapsApiKey(),
+    evChargers: hasNrelApiKey(),
+    aiSuggestions: hasGeminiApiKey(),
+  }
+}
+
 async function handle(req: PayloadRequest, action: string) {
   const { payload, user } = req
   if (action === 'config')
     return json({
       apiVersion: '1',
-      capabilities: {
-        trips: true,
-        rides: true,
-        sharing: sharing(),
-        directions: hasGoogleMapsApiKey(),
-        places: hasPlacesApiKey(),
-        fuelStops: hasGoogleMapsApiKey(),
-        evChargers: hasNrelApiKey(),
-        aiSuggestions: hasGeminiApiKey(),
-      },
+      capabilities: capabilitiesSnapshot(),
     })
   if (!user || user.collection !== 'users') fail(401, 'SIGN_IN_REQUIRED')
+  if (action === 'me')
+    return json({
+      id: user.id,
+      email: user.email,
+      name: (user as { name?: string | null }).name ?? null,
+      roleNames: Array.isArray(user.roleNames) ? user.roleNames : [],
+      capabilities: capabilitiesSnapshot(),
+    })
   const uid = user.id
   const follower = user.roleNames?.includes('Wanderwheel Follower')
   if (
     follower &&
-    !['list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions', 'inviteRedeem', 'create'].includes(action)
+    !['me', 'list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions', 'inviteRedeem', 'create'].includes(action)
   )
     fail(403, 'VIEWER_ONLY')
   req.context.wanderwheel = true
@@ -1243,6 +1255,7 @@ const base = '/trips/:trip'
 const shares = base + '/shares'
 const routes: [Endpoint['method'], string, string][] = [
   ['get', '/config', 'config'],
+  ['get', '/me', 'me'],
   ['get', '/geocode', 'geocode'],
   ['post', '/directions', 'directions'],
   ['post', '/routes/suggest', 'routeSuggest'],

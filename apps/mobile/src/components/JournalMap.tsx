@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { AccessibilityInfo, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps'
+import * as Location from 'expo-location'
 import Svg, { G, Path, Rect } from 'react-native-svg'
-import { Bike, Bus, Compass, MapPin, Music2, Pause, Play, Radar, Route } from 'lucide-react-native'
+import { Bike, Bus, Compass, LocateFixed, MapPin, Music2, Pause, Play, Radar, Route } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
 
@@ -15,6 +16,7 @@ type Props = {
   origin: number[]
   route?: number[][]
   animateVan?: boolean
+  liveCoords?: [number, number] | null
   onSelectDay?: (i: number) => void
   onSelectPlace?: (i: number) => void
 }
@@ -38,7 +40,7 @@ function NV200RoofMarker({ angle }: { angle: number }) {
 }
 
 const frameMs = 50
-const framesPerLeg = 5000 / frameMs
+const totalTravelMs = 16000
 const restFrames = 2000 / frameMs
 
 function MovingVan({
@@ -52,6 +54,7 @@ function MovingVan({
 }) {
   const [frame, setFrame] = useState(0)
   const legs = coords.length - 1
+  const framesPerLeg = legs > 0 ? Math.max(1, totalTravelMs / frameMs / legs) : 1
 
   useEffect(() => {
     if (paused || legs < 1) return
@@ -98,6 +101,7 @@ export function JournalMap({
   origin,
   route,
   animateVan = true,
+  liveCoords: externalLiveCoords,
   onSelectDay,
   onSelectPlace,
 }: Props) {
@@ -107,6 +111,88 @@ export function JournalMap({
   const [radar, setRadar] = useState(false)
   const [heading, setHeading] = useState(0)
   const [vanPaused, setVanPaused] = useState(false)
+  const [liveVan, setLiveVan] = useState(false)
+  const [deviceCoord, setDeviceCoord] = useState<{ latitude: number; longitude: number } | null>(null)
+  const [deviceHeading, setDeviceHeading] = useState<number | null>(null)
+  const prevDeviceCoordRef = useRef<{ latitude: number; longitude: number } | null>(null)
+  const locationSubRef = useRef<Location.LocationSubscription | null>(null)
+
+  useEffect(() => {
+    if (!liveVan) {
+      locationSubRef.current?.remove()
+      locationSubRef.current = null
+      return
+    }
+
+    let active = true
+    const applyLocation = (loc: Location.LocationObject, centerMap = false) => {
+      if (!active) return
+      const next = { latitude: loc.coords.latitude, longitude: loc.coords.longitude }
+      const prev = prevDeviceCoordRef.current
+      if (loc.coords.heading != null && loc.coords.heading >= 0) {
+        setDeviceHeading(loc.coords.heading - 90)
+      } else if (prev && (prev.latitude !== next.latitude || prev.longitude !== next.longitude)) {
+        const east = (next.longitude - prev.longitude) * Math.cos(((prev.latitude + next.latitude) * Math.PI) / 360)
+        const south = prev.latitude - next.latitude
+        setDeviceHeading((Math.atan2(south, east) * 180) / Math.PI)
+      }
+      prevDeviceCoordRef.current = next
+      setDeviceCoord(next)
+      if (centerMap) {
+        mapRef.current?.animateToRegion(
+          {
+            ...next,
+            latitudeDelta: mode === 'nearby' ? 0.12 : 1.5,
+            longitudeDelta: mode === 'nearby' ? 0.12 : 1.5,
+          },
+          450,
+        )
+      }
+    }
+
+    ;(async () => {
+      const { status } = await Location.requestForegroundPermissionsAsync()
+      if (!active) return
+      if (status !== 'granted') {
+        setLiveVan(false)
+        Alert.alert('Permission needed', 'Location permission is required to show your live van location on the map.')
+        return
+      }
+
+      try {
+        const initial = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        })
+        applyLocation(initial, true)
+      } catch {
+        // Initial fix may fail indoors; watchPositionAsync will still deliver updates
+      }
+
+      if (!active) return
+      locationSubRef.current = await Location.watchPositionAsync(
+        {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 5_000,
+          distanceInterval: 10,
+        },
+        (loc) => applyLocation(loc, false),
+      )
+    })()
+
+    return () => {
+      active = false
+      locationSubRef.current?.remove()
+      locationSubRef.current = null
+    }
+  }, [liveVan, mode])
+
+  const activeLiveCoord = useMemo(() => {
+    if (liveVan && deviceCoord) return deviceCoord
+    if (externalLiveCoords) {
+      return { latitude: externalLiveCoords[1], longitude: externalLiveCoords[0] }
+    }
+    return null
+  }, [liveVan, deviceCoord, externalLiveCoords])
 
   const routeCoords = useMemo(() => {
     const pts = route && route.length > 1 ? route : [origin, ...days.map((d) => d.center)]
@@ -124,8 +210,27 @@ export function JournalMap({
   }, [days, index, mode, origin])
 
   useEffect(() => {
+    if (mode === 'route' && routeCoords.length > 1) {
+      mapRef.current?.fitToCoordinates(routeCoords, {
+        edgePadding: { top: 48, right: 40, bottom: 48, left: 40 },
+        animated: true,
+      })
+      return
+    }
+    if (mode === 'nearby') {
+      const nearbyCoords = places
+        .filter((p): p is Place & { point: number[] } => Array.isArray(p.point) && p.point.length === 2)
+        .map((p) => ({ latitude: p.point[1], longitude: p.point[0] }))
+      if (nearbyCoords.length > 1) {
+        mapRef.current?.fitToCoordinates(nearbyCoords, {
+          edgePadding: { top: 48, right: 40, bottom: 48, left: 40 },
+          animated: true,
+        })
+        return
+      }
+    }
     mapRef.current?.animateToRegion(focusCoord, 450)
-  }, [focusCoord])
+  }, [focusCoord, mode, places, routeCoords])
 
   return (
     <View style={[styles.atlas, { backgroundColor: colors.atlasBg }]}>
@@ -207,8 +312,13 @@ export function JournalMap({
             )
           })}
 
-        {mode === 'route' && animateVan && (
-          <MovingVan coords={routeCoords} heading={heading} paused={vanPaused} />
+        {activeLiveCoord ? (
+          <Marker coordinate={activeLiveCoord} anchor={{ x: 0.5, y: 0.5 }} title="Van (Live)">
+            <NV200RoofMarker angle={(deviceHeading ?? 0) - heading} />
+          </Marker>
+        ) : (
+          mode === 'route' &&
+          animateVan && <MovingVan coords={routeCoords} heading={heading} paused={vanPaused} />
         )}
       </MapView>
 
@@ -250,19 +360,32 @@ export function JournalMap({
         </TouchableOpacity>
       </View>
 
-      {mode === 'route' && animateVan && (
+      <View style={styles.rightControls}>
         <TouchableOpacity
-          onPress={() => setVanPaused((p) => !p)}
-          accessibilityLabel={vanPaused ? 'Play van animation' : 'Pause van animation'}
-          style={[styles.vanToggle, { backgroundColor: colors.surface }]}
+          onPress={() => setLiveVan((v) => !v)}
+          accessibilityLabel={liveVan ? 'Stop live van location' : 'Use live device location for van'}
+          style={[
+            styles.vanToggle,
+            { backgroundColor: liveVan ? colors.rust : colors.surface },
+          ]}
         >
-          {vanPaused ? (
-            <Play size={16} color={colors.ink} />
-          ) : (
-            <Pause size={16} color={colors.ink} />
-          )}
+          <LocateFixed size={16} color={liveVan ? '#ffffff' : colors.ink} />
         </TouchableOpacity>
-      )}
+
+        {mode === 'route' && animateVan && !activeLiveCoord && (
+          <TouchableOpacity
+            onPress={() => setVanPaused((p) => !p)}
+            accessibilityLabel={vanPaused ? 'Play van animation' : 'Pause van animation'}
+            style={[styles.vanToggle, { backgroundColor: colors.surface }]}
+          >
+            {vanPaused ? (
+              <Play size={16} color={colors.ink} />
+            ) : (
+              <Pause size={16} color={colors.ink} />
+            )}
+          </TouchableOpacity>
+        )}
+      </View>
     </View>
   )
 }
@@ -319,10 +442,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  vanToggle: {
+  rightControls: {
     position: 'absolute',
     top: 12,
     right: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  vanToggle: {
     width: 38,
     height: 38,
     borderRadius: 12,

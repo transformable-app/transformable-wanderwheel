@@ -7,6 +7,8 @@ import { fonts } from '@/theme/tokens'
 import { useTrip } from '@/lib/TripContext'
 import { useLocationTracking } from '@/lib/useLocationTracking'
 import { TimelineEntry } from '@/components/TimelineEntry'
+import { OfflineBanner } from '@/components/OfflineBanner'
+import { TripModals, type TripModalState } from '@/components/TripModals'
 
 const FILTERS = ['All', 'Trails', 'Events', 'Stops'] as const
 
@@ -14,6 +16,7 @@ export default function LogbookScreen() {
   const { colors } = useTheme()
   const { timeline } = useTrip()
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All')
+  const [modal, setModal] = useState<TripModalState>(null)
   const { sharing: sharingLocation, coords, error: locationError, toggle: toggleLocationShare } =
     useLocationTracking()
 
@@ -43,6 +46,7 @@ export default function LogbookScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.paper }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
+        <OfflineBanner />
         <Text style={[styles.kicker, { color: colors.rust, fontFamily: fonts.body }]}>
           TRIP LOGBOOK
         </Text>
@@ -115,9 +119,15 @@ export default function LogbookScreen() {
         </View>
 
         {filtered.map((item, i) => (
-          <TimelineEntry key={item.id} item={item} showConnector={i > 0} />
+          <TimelineEntry
+            key={item.id}
+            item={item}
+            showConnector={i > 0}
+            onPress={() => setModal({ kind: 'details', item })}
+          />
         ))}
       </ScrollView>
+      <TripModals modal={modal} onChangeModal={setModal} />
     </SafeAreaView>
   )
 }

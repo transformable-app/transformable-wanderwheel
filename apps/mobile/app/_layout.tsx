@@ -2,6 +2,8 @@ import React from 'react'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
+import { ServerProvider } from '@/config/ServerProvider'
+import { AuthProvider } from '@/auth/AuthProvider'
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider'
 import { TripProvider } from '@/lib/TripContext'
 
@@ -16,6 +18,8 @@ function RootShell() {
           contentStyle: { backgroundColor: colors.paper },
         }}
       >
+        <Stack.Screen name="index" />
+        <Stack.Screen name="(auth)" />
         <Stack.Screen name="(tabs)" />
       </Stack>
     </>
@@ -25,11 +29,15 @@ function RootShell() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider>
-        <TripProvider>
-          <RootShell />
-        </TripProvider>
-      </ThemeProvider>
+      <ServerProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <TripProvider>
+              <RootShell />
+            </TripProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </ServerProvider>
     </GestureHandlerRootView>
   )
 }

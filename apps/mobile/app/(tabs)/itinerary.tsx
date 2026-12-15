@@ -5,15 +5,32 @@ import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
 import { useTrip } from '@/lib/TripContext'
 import { JournalMap } from '@/components/JournalMap'
+import { OfflineBanner } from '@/components/OfflineBanner'
 
 export default function ItineraryScreen() {
   const { colors } = useTheme()
-  const { title, origin, days, dayIndex, setDayIndex, timeline } = useTrip()
+  const { title, origin, days, route, dayIndex, setDayIndex, timeline } = useTrip()
   const router = useRouter()
+  const startDate = days[0]?.date
+  const startLabel = React.useMemo(() => {
+    if (!startDate) return null
+    const parsed = new Date(`${startDate}T00:00:00Z`)
+    if (Number.isNaN(parsed.getTime())) return `Starts ${startDate}`
+    const formatted = parsed.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
+    const today = new Date().toISOString().slice(0, 10)
+    if (startDate === today) return `Starts today · ${formatted}`
+    return startDate > today ? `Starts ${formatted}` : `Started ${formatted}`
+  }, [startDate])
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.paper }]}>
       <ScrollView contentContainerStyle={styles.scroll}>
+        <OfflineBanner />
         <View style={styles.header}>
           <Text style={[styles.kicker, { color: colors.rust, fontFamily: fonts.body }]}>
             TRIP ITINERARY
@@ -21,6 +38,11 @@ export default function ItineraryScreen() {
           <Text style={[styles.title, { color: colors.ink, fontFamily: fonts.display }]}>
             {title}
           </Text>
+          {startLabel && (
+            <Text style={[styles.startDate, { color: colors.dim, fontFamily: fonts.body }]}>
+              {startLabel} · {days.length} {days.length === 1 ? 'day' : 'days'}
+            </Text>
+          )}
         </View>
 
         <View style={styles.mapWrap}>
@@ -29,6 +51,7 @@ export default function ItineraryScreen() {
             index={dayIndex}
             places={timeline}
             origin={origin}
+            route={route}
             onSelectDay={(i) => {
               setDayIndex(i)
               router.push('/')
@@ -66,7 +89,7 @@ export default function ItineraryScreen() {
                 </View>
                 <View style={styles.dayBody}>
                   <Text style={[styles.dayCity, { color: colors.ink, fontFamily: fonts.body }]}>
-                    {day.city}
+                    {day.label ?? day.city}
                   </Text>
                   <Text style={[styles.dayMeta, { color: colors.dim, fontFamily: fonts.body }]}>
                     {day.region} · {day.date}
@@ -87,6 +110,7 @@ const styles = StyleSheet.create({
   header: { marginBottom: 16 },
   kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
   title: { fontSize: 30, fontWeight: '600', letterSpacing: -1, marginTop: 4 },
+  startDate: { fontSize: 13, marginTop: 4 },
   mapWrap: { marginBottom: 20 },
   list: { gap: 10 },
   dayCard: {

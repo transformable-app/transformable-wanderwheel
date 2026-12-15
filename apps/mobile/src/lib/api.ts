@@ -1,24 +1,30 @@
-import * as SecureStore from 'expo-secure-store'
 import Constants from 'expo-constants'
 import { wanderwheel } from '@web/lib/wanderwheel/client'
-
-const TOKEN_KEY = 'wanderwheel_jwt'
+import { secureSession } from '@/auth/secureSession'
 
 export const API_ORIGIN =
   process.env.EXPO_PUBLIC_API_URL ||
   (Constants.expoConfig?.extra?.apiUrl as string | undefined) ||
-  'http://localhost:3000'
+  (__DEV__ ? 'http://localhost:3000' : 'https://wanderwheel.formable.app')
 
 export async function getAuthToken(): Promise<string> {
-  return (await SecureStore.getItemAsync(TOKEN_KEY)) ?? ''
+  return (await secureSession.get()) ?? ''
 }
 
 export async function setAuthToken(token: string | null): Promise<void> {
   if (token) {
-    await SecureStore.setItemAsync(TOKEN_KEY, token)
+    await secureSession.set(token)
   } else {
-    await SecureStore.deleteItemAsync(TOKEN_KEY)
+    await secureSession.clear()
   }
 }
 
-export const api = wanderwheel(API_ORIGIN, getAuthToken)
+export function createApiClient(
+  origin: string,
+  tokenGetter: () => Promise<string> = getAuthToken,
+  onUnauthorized?: () => void,
+) {
+  return wanderwheel(origin, tokenGetter, onUnauthorized)
+}
+
+export const api = createApiClient(API_ORIGIN)

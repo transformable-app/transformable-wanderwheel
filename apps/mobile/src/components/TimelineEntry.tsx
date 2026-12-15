@@ -6,6 +6,7 @@ import { fonts } from '@/theme/tokens'
 
 export type TimelineItem = {
   id: string
+  dayId?: string
   name: string
   kind: string
   scheduledAt?: string
@@ -13,7 +14,13 @@ export type TimelineItem = {
   startedAt?: string
   note?: string | null
   distanceM?: number | null
+  durationS?: number | null
   status?: string
+  revision?: number
+  discoveryId?: string
+  point?: [number, number]
+  mediaIds?: string[]
+  source?: string
 }
 
 type Props = {

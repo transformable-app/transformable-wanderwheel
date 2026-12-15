@@ -13,6 +13,7 @@ type Props = {
   origin: number[]
   route?: number[][]
   animateVan?: boolean
+  liveCoords?: [number, number] | null
   onSelectDay?: (i: number) => void
   onSelectPlace?: (i: number) => void
 }

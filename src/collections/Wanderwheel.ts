@@ -1,5 +1,6 @@
 import { tripSlug } from '@/lib/wanderwheel/tripSlug'
 import { createHash, randomUUID } from 'node:crypto'
+import { APIError } from 'payload'
 import type {
   CollectionAfterDeleteHook,
   CollectionBeforeChangeHook,
@@ -9,7 +10,7 @@ import type {
   PayloadRequest,
 } from 'payload'
 import { adminOnly } from '@/access/adminOnly'
-import { line, zone } from '@/lib/wanderwheel/schema'
+import { isCurrentOrFutureDate, line, zone } from '@/lib/wanderwheel/schema'
 import { z } from 'zod'
 
 // Internal idempotency fields are assigned by the mobile API. Hidden so admins are not
@@ -27,6 +28,29 @@ const assignTripKeys: CollectionBeforeValidateHook = ({ data, operation, origina
   if (data) {
     data.slug =
       operation === 'create' ? tripSlug(data.body?.title, data.requestKey) : originalDoc?.slug
+  }
+  return data
+}
+
+const validateTripDates: CollectionBeforeValidateHook = ({
+  data,
+  operation,
+  originalDoc,
+  req,
+}) => {
+  if (req.context.wanderwheel === true) return data
+  const days = (data?.body as { days?: Array<{ id?: string; date?: string; timeZone?: string }> })
+    ?.days
+  if (!Array.isArray(days)) return data
+  const prevDays = Array.isArray(originalDoc?.body?.days)
+    ? (originalDoc.body.days as Array<{ id?: string; date?: string }>)
+    : []
+  for (const day of days) {
+    if (!day?.date || !day?.timeZone) continue
+    const prev = operation === 'update' ? prevDays.find((d) => d.id === day.id) : undefined
+    if (prev?.date !== day.date && !isCurrentOrFutureDate(day.date, day.timeZone)) {
+      throw new APIError('Trip days must be today or in the future', 400)
+    }
   }
   return data
 }
@@ -121,7 +145,7 @@ const privateCollection = (
   },
   hooks: adminManaged
     ? {
-        beforeValidate: [assignTripKeys],
+        beforeValidate: [assignTripKeys, validateTripDates],
         beforeChange: [bumpTripRevision],
         afterDelete: [cascadeTripChildren],
       }

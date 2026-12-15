@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { details, savedStop, localDate } from './schema'
+import { details, isCurrentOrFutureDate, savedStop, localDate } from './schema'
 import { generateStructuredJson } from './gemini'
 
 const stopSnapshot = z.object({
@@ -41,6 +41,12 @@ export function validatePlan(next: PlanSnapshot, current: PlanSnapshot) {
     new Set(next.stops.map((s) => s.id)).size !== next.stops.length
   )
     throw new Error('PLAN_STOPS_PROTECTED')
+  for (const day of next.body.days) {
+    const prev = current.body.days.find((d) => d.id === day.id)
+    if (prev?.date !== day.date && !isCurrentOrFutureDate(day.date, day.timeZone)) {
+      throw new Error('PAST_DATE_NOT_ALLOWED')
+    }
+  }
   for (const stop of next.stops) {
     const old = current.stops.find((s) => s.id === stop.id)
     if (

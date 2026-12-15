@@ -7,24 +7,33 @@ export type WeatherConditions = {
   temp: number
 }
 
+export type CachedWeather = WeatherConditions & { expires: number }
+
+export type WeatherStorage = {
+  get: (locationKey: string) => Promise<CachedWeather | null>
+  set: (locationKey: string, value: CachedWeather) => Promise<void>
+}
+
 const refreshMs = 15 * 60_000
+const maxOfflineAgeMs = 24 * 60 * 60_000
 
 type EffectHook = (effect: () => void | (() => void), deps: readonly unknown[]) => void
 
 // Metro and Next use separate React installations. Bind hooks from the calling app.
-export function createUseWeather({
-  useEffect,
-  useLayoutEffect,
-  useState,
-}: {
-  useEffect: EffectHook
-  useLayoutEffect: EffectHook
-  useState: typeof import('react').useState
-}) {
+export function createUseWeather(
+  {
+    useEffect,
+    useLayoutEffect,
+    useState,
+  }: {
+    useEffect: EffectHook
+    useLayoutEffect: EffectHook
+    useState: typeof import('react').useState
+  },
+  storage?: WeatherStorage,
+) {
   return function useWeather(point?: readonly number[]) {
-    const [cache, setCache] = useState<Map<string, WeatherConditions & { expires: number }>>(
-      () => new Map(),
-    )
+    const [cache, setCache] = useState<Map<string, CachedWeather>>(() => new Map())
     const [failedKey, setFailedKey] = useState('')
 
     const valid = point?.length === 2 && point.every(Number.isFinite)
@@ -36,6 +45,21 @@ export function createUseWeather({
       setFailedKey('')
       if (!locationKey) return
       const controller = new AbortController()
+
+      if (storage) {
+        void storage
+          .get(locationKey)
+          .then((persisted) => {
+            if (!persisted || controller.signal.aborted) return
+            setCache((previous) => {
+              if (previous.has(locationKey)) return previous
+              const next = new Map(previous)
+              next.set(locationKey, persisted)
+              return next
+            })
+          })
+          .catch(() => {})
+      }
 
       const update = async () => {
         try {
@@ -53,7 +77,7 @@ export function createUseWeather({
             throw new Error('Invalid weather payload')
           }
           if (!controller.signal.aborted) {
-            const conditions = {
+            const conditions: CachedWeather = {
               expires: Date.now() + refreshMs,
               key: locationKey,
               kind: bucketForWeatherCode(current.weather_code),
@@ -66,6 +90,7 @@ export function createUseWeather({
               return next
             })
             setFailedKey('')
+            void storage?.set(locationKey, conditions).catch(() => {})
           }
         } catch {
           if (!controller.signal.aborted) setFailedKey(locationKey)
@@ -81,7 +106,14 @@ export function createUseWeather({
     }, [locationKey])
 
     const cached = cache.get(locationKey)
-    const weather = cached && cached.expires > Date.now() ? cached : undefined
+    const now = Date.now()
+    const isFresh = Boolean(cached && cached.expires > now)
+    const isOfflineFallback = Boolean(
+      cached &&
+        failedKey === locationKey &&
+        now - (cached.expires - refreshMs) < maxOfflineAgeMs,
+    )
+    const weather = isFresh || isOfflineFallback ? cached : undefined
     const pending = Boolean(locationKey && !weather && failedKey !== locationKey)
 
     // Keep the poster stable during a lookup without carrying over another city's readings.
@@ -90,6 +122,6 @@ export function createUseWeather({
       if (!pending) setLastSky(weather)
     }, [pending, weather])
 
-    return { weather, sky: pending ? lastSky : weather }
+    return { weather, sky: pending ? lastSky : weather, isStale: isOfflineFallback && !isFresh }
   }
 }

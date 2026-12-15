@@ -36,7 +36,19 @@ export class MobileError extends Error {
     super(code)
   }
 }
-export function wanderwheel(origin: string, token?: () => Promise<string>) {
+export type MobileSession = {
+  id: string
+  email: string
+  name?: string | null
+  roleNames: string[]
+  capabilities: Record<string, boolean>
+}
+export function wanderwheel(
+  origin: string,
+  token?: () => Promise<string>,
+  onUnauthorized?: () => void,
+) {
+  const normalizedOrigin = origin.replace(/\/$/, '')
   async function request<T>(
     path: string,
     method = 'GET',
@@ -44,7 +56,7 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
     revision?: number,
     signal?: AbortSignal,
   ): Promise<T> {
-    const res = await fetch(origin.replace(/\/$/, '') + '/api/mobile/v1' + path, {
+    const res = await fetch(normalizedOrigin + '/api/mobile/v1' + path, {
       method,
       signal,
       credentials: token ? 'omit' : 'same-origin',
@@ -55,14 +67,33 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    const data = res.status === 204 ? undefined : await res.json()
-    if (!res.ok) throw new MobileError(res.status, data?.error?.code ?? 'REQUEST_FAILED')
+    const data = res.status === 204 ? undefined : await res.json().catch(() => null)
+    if (!res.ok) {
+      if (res.status === 401 && onUnauthorized) onUnauthorized()
+      throw new MobileError(res.status, data?.error?.code ?? 'REQUEST_FAILED')
+    }
     return data
+  }
+  async function rootRequest<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    const res = await fetch(normalizedOrigin + path, {
+      method: 'POST',
+      signal,
+      credentials: token ? 'omit' : 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) {
+      const code =
+        data?.errors?.[0]?.message ?? data?.error?.code ?? data?.message ?? 'REQUEST_FAILED'
+      throw new MobileError(res.status, String(code))
+    }
+    return data as T
   }
   async function uploadMedia(file: Blob, filename = 'journal-upload') {
     const form = new FormData()
     form.append('file', file, filename)
-    const res = await fetch(origin.replace(/\/$/, '') + '/api/media', {
+    const res = await fetch(normalizedOrigin + '/api/media', {
       method: 'POST',
       credentials: token ? 'omit' : 'same-origin',
       headers: token ? { Authorization: 'JWT ' + (await token()) } : undefined,
@@ -76,6 +107,15 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
   return {
     uploadMedia,
     config: () => request<{ apiVersion: string; capabilities: Record<string, boolean> }>('/config'),
+    me: () => request<MobileSession>('/me'),
+    login: (email: string, password: string, signal?: AbortSignal) =>
+      rootRequest<{ token: string; user: { id: string; email: string; name?: string | null } }>(
+        '/api/users/login',
+        { email, password },
+        signal,
+      ),
+    forgotPassword: (email: string, signal?: AbortSignal) =>
+      rootRequest<{ message?: string }>('/api/users/forgot-password', { email }, signal),
     geocode: (query: string, signal?: AbortSignal) =>
       request<{ results: S.PlaceMatch[] }>(
         '/geocode?' + new URLSearchParams({ query }),

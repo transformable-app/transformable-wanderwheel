@@ -47,7 +47,11 @@ const AdminIcon: React.FC<AdminIconProps> = async (props) => {
     )
   }
 
-  return <WanderwheelMark className={className ?? 'h-6 w-auto'} />
+  return (
+    <WanderwheelMark
+      className={['graphic-icon', 'wanderwheel-admin-icon', className].filter(Boolean).join(' ')}
+    />
+  )
 }
 
 export default AdminIcon

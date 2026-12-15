@@ -1,0 +1,1039 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native'
+import * as ImagePicker from 'expo-image-picker'
+import {
+  Bike,
+  Camera,
+  CheckCircle2,
+  Clock,
+  MapPin,
+  Search,
+  Timer,
+  Trash2,
+  X,
+} from 'lucide-react-native'
+import { useTheme } from '@/theme/ThemeProvider'
+import { fonts } from '@/theme/tokens'
+import { useTrip, type PlaceMatch } from '@/lib/TripContext'
+import type { TimelineItem } from '@/components/TimelineEntry'
+
+export type TripModalKind =
+  | 'add-stop'
+  | 'log-stop'
+  | 'log-ride'
+  | 'reschedule'
+  | 'details'
+  | 'delete'
+
+export type TripModalState = {
+  kind: TripModalKind
+  item?: TimelineItem
+} | null
+
+type Props = {
+  modal: TripModalState
+  onChangeModal: (next: TripModalState) => void
+}
+
+function formatClock(iso?: string | null, timeZone?: string) {
+  if (!iso) return ''
+  try {
+    return new Date(iso).toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    })
+  } catch {
+    return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  }
+}
+
+function defaultTimeValue(iso?: string | null, timeZone?: string) {
+  if (!iso) return '12:00'
+  try {
+    return new Date(iso).toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    })
+  } catch {
+    return '12:00'
+  }
+}
+
+function buildInstant(dateStr: string, timeStr: string): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim())
+  const hours = match ? Math.min(23, Math.max(0, Number(match[1]))) : 12
+  const minutes = match ? Math.min(59, Math.max(0, Number(match[2]))) : 0
+  const hh = String(hours).padStart(2, '0')
+  const mm = String(minutes).padStart(2, '0')
+  const parsed = new Date(`${dateStr}T${hh}:${mm}:00`)
+  if (Number.isNaN(parsed.getTime())) {
+    return new Date().toISOString()
+  }
+  return parsed.toISOString()
+}
+
+function makeClientId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function TripModals({ modal, onChangeModal }: Props) {
+  const { colors } = useTheme()
+  const {
+    days,
+    dayIndex,
+    setDayIndex,
+    timeline,
+    isDemo,
+    createStop,
+    updateStop,
+    deleteStop,
+    createRide,
+    updateRide,
+    deleteRide,
+    geocode,
+    uploadMedia,
+  } = useTrip()
+
+  const currentDay = days[dayIndex] ?? days[0]
+  const item = modal?.item
+  const existing = item?.revision !== undefined
+
+  const [name, setName] = useState('')
+  const [selectedPoint, setSelectedPoint] = useState<[number, number] | undefined>(undefined)
+  const [selectedDayId, setSelectedDayId] = useState(currentDay?.id ?? '')
+  const [time, setTime] = useState('12:00')
+  const [distance, setDistance] = useState('')
+  const [duration, setDuration] = useState('')
+  const [note, setNote] = useState('')
+  const [pickedAssets, setPickedAssets] = useState<ImagePicker.ImagePickerAsset[]>([])
+  const [searchResults, setSearchResults] = useState<PlaceMatch[]>([])
+  const [searching, setSearching] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Ride timer state
+  const [timerStart, setTimerStart] = useState<number | undefined>(undefined)
+  const [seconds, setSeconds] = useState(0)
+  const [reviewTimer, setReviewTimer] = useState(false)
+
+  useEffect(() => {
+    if (!timerStart) return
+    const id = setInterval(() => {
+      setSeconds(Math.max(0, Math.floor((Date.now() - timerStart) / 1000)))
+    }, 1000)
+    return () => clearInterval(id)
+  }, [timerStart])
+
+  // Reset form state whenever modal opens/changes
+  useEffect(() => {
+    if (!modal) {
+      setTimerStart(undefined)
+      setSeconds(0)
+      setReviewTimer(false)
+      setError(null)
+      setPickedAssets([])
+      setSearchResults([])
+      return
+    }
+    setError(null)
+    setPickedAssets([])
+    setSearchResults([])
+    setTimerStart(undefined)
+    setSeconds(0)
+    setReviewTimer(false)
+
+    const targetItem = modal.item
+    const itemDay = days.find((d) => d.id === targetItem?.dayId) ?? currentDay
+    setSelectedDayId(itemDay?.id ?? '')
+
+    const iso = targetItem?.visitedAt || targetItem?.scheduledAt || targetItem?.startedAt
+    setTime(defaultTimeValue(iso, itemDay?.timeZone))
+    setNote(targetItem?.note ?? '')
+    setSelectedPoint(targetItem?.point)
+
+    if (modal.kind === 'log-ride') {
+      const defaultTrail = !targetItem && !isDemo
+        ? timeline.find((p) => p.kind === 'trail' && p.discoveryId && p.status !== 'logged')
+        : undefined
+      setName(targetItem?.name ?? defaultTrail?.name ?? '')
+      setDistance(
+        targetItem?.distanceM ? (targetItem.distanceM / 1609.344).toFixed(2) : '',
+      )
+      setDuration(
+        targetItem?.durationS ? String(Math.max(1, Math.round(targetItem.durationS / 60))) : '',
+      )
+    } else {
+      setName(targetItem?.name ?? '')
+      setDistance('')
+      setDuration('')
+    }
+  }, [modal, currentDay, days, isDemo, timeline])
+
+  // Debounced place search for Add stop / Log stop without an existing item
+  const showPlaceSearch =
+    !item && (modal?.kind === 'add-stop' || modal?.kind === 'log-stop') && !isDemo
+
+  useEffect(() => {
+    if (!showPlaceSearch) return
+    const q = name.trim()
+    if (q.length < 2) {
+      setSearchResults([])
+      return
+    }
+    let cancelled = false
+    const handle = setTimeout(async () => {
+      setSearching(true)
+      try {
+        const results = await geocode(q)
+        if (!cancelled) setSearchResults(results.slice(0, 5))
+      } catch {
+        if (!cancelled) setSearchResults([])
+      } finally {
+        if (!cancelled) setSearching(false)
+      }
+    }, 300)
+    return () => {
+      cancelled = true
+      clearTimeout(handle)
+    }
+  }, [name, showPlaceSearch, geocode])
+
+  const modalTitle = useMemo(() => {
+    if (!modal) return ''
+    switch (modal.kind) {
+      case 'add-stop':
+        return item ? 'Add to itinerary' : 'Add stop'
+      case 'log-stop':
+        return 'Log stop'
+      case 'log-ride':
+        return 'Log ride'
+      case 'reschedule':
+        return 'Reschedule'
+      case 'details':
+        return item?.name ?? 'Stop details'
+      case 'delete':
+        return item?.kind === 'ride' ? 'Delete ride' : 'Delete stop'
+    }
+  }, [modal, item])
+
+  async function pickPhotos() {
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      quality: 0.85,
+    })
+    if (!res.canceled && res.assets.length > 0) {
+      setPickedAssets((prev) => [...prev, ...res.assets].slice(0, 20))
+    }
+  }
+
+  async function handleSave() {
+    if (!modal || modal.kind === 'details' || modal.kind === 'delete') return
+    setError(null)
+
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      setError(modal.kind === 'log-ride' ? 'Enter a ride name.' : 'Enter a place name.')
+      return
+    }
+
+    const targetDay = days.find((d) => d.id === selectedDayId) ?? currentDay
+    if (!targetDay) {
+      setError('Select a trip day.')
+      return
+    }
+
+    const when = buildInstant(targetDay.date, time)
+
+    if (modal.kind === 'log-ride') {
+      const distNum = Number(distance)
+      const durNum = Number(duration)
+      if (!Number.isFinite(distNum) || distNum <= 0) {
+        setError('Enter a valid distance in miles.')
+        return
+      }
+      if (!Number.isFinite(durNum) || durNum < 1 || durNum > 1440) {
+        setError('Enter a valid duration in minutes (1–1440).')
+        return
+      }
+    }
+
+    setBusy(true)
+    try {
+      const uploadedIds: string[] = []
+      if (!isDemo && pickedAssets.length > 0) {
+        if ((item?.mediaIds?.length ?? 0) + pickedAssets.length > 20) {
+          throw new Error('An entry can have up to 20 photos.')
+        }
+        for (const asset of pickedAssets) {
+          const filename = asset.fileName || `photo-${Date.now()}.jpg`
+          const id = await uploadMedia(asset.uri, filename, asset.mimeType || 'image/jpeg')
+          uploadedIds.push(id)
+        }
+      }
+      const mediaIds = [...(item?.mediaIds ?? []), ...uploadedIds]
+      const clientId = makeClientId()
+      const discoveryId = item?.discoveryId || (!existing ? item?.id : undefined)
+
+      if (modal.kind === 'log-ride') {
+        await createRide({
+          dayId: targetDay.id,
+          name: trimmedName,
+          startedAt: when,
+          distanceM: Math.round(Number(distance) * 1609.344),
+          durationS: Math.round(Number(duration) * 60),
+          source: reviewTimer ? 'timer' : 'manual',
+          note: note.trim(),
+          clientId,
+          stopId: existing ? item?.id : undefined,
+          discoveryId,
+          ...(mediaIds.length ? { mediaIds } : {}),
+        })
+      } else {
+        const patch =
+          modal.kind === 'log-stop'
+            ? {
+                visitedAt: when,
+                note: note.trim(),
+                ...(mediaIds.length ? { mediaIds } : {}),
+              }
+            : {
+                scheduledAt: when,
+                note: note.trim(),
+                dayId: targetDay.id,
+                ...(mediaIds.length ? { mediaIds } : {}),
+              }
+
+        if (existing && item) {
+          await updateStop(item.id, patch, item.revision!)
+        } else {
+          await createStop({
+            dayId: targetDay.id,
+            name: trimmedName,
+            kind: (item?.kind as 'event' | 'trail' | 'stop' | 'camp') || 'stop',
+            ...patch,
+            clientId,
+            discoveryId,
+            point: selectedPoint,
+            ...(mediaIds.length ? { mediaIds } : {}),
+          })
+        }
+      }
+
+      const targetIdx = days.findIndex((d) => d.id === targetDay.id)
+      if (targetIdx >= 0) setDayIndex(targetIdx)
+      onChangeModal(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save changes.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleUploadDetailMedia() {
+    if (!item || item.revision === undefined || pickedAssets.length === 0) return
+    setError(null)
+    setBusy(true)
+    try {
+      if ((item.mediaIds?.length ?? 0) + pickedAssets.length > 20) {
+        throw new Error('An entry can have up to 20 media files.')
+      }
+      const added: string[] = []
+      for (const asset of pickedAssets) {
+        const filename = asset.fileName || `photo-${Date.now()}.jpg`
+        const id = await uploadMedia(asset.uri, filename, asset.mimeType || 'image/jpeg')
+        added.push(id)
+      }
+      const mediaIds = [...new Set([...(item.mediaIds ?? []), ...added])]
+      if (item.kind === 'ride') {
+        await updateRide(item.id, { mediaIds }, item.revision)
+      } else {
+        await updateStop(item.id, { mediaIds }, item.revision)
+      }
+      onChangeModal({
+        kind: 'details',
+        item: { ...item, mediaIds, revision: item.revision + 1 },
+      })
+      setPickedAssets([])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload media.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDelete() {
+    if (!item) return
+    setError(null)
+    setBusy(true)
+    try {
+      const rev = item.revision ?? 1
+      if (item.kind === 'ride') {
+        await deleteRide(item.id, rev)
+      } else {
+        await deleteStop(item.id, rev)
+      }
+      onChangeModal(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete entry.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!modal) return null
+
+  const isForm = ['add-stop', 'log-stop', 'log-ride', 'reschedule'].includes(modal.kind)
+  const itemDay = days.find((d) => d.id === item?.dayId) ?? currentDay
+  const itemIso = item?.visitedAt || item?.scheduledAt || item?.startedAt
+
+  return (
+    <Modal
+      visible={!!modal}
+      animationType="slide"
+      transparent
+      onRequestClose={() => !busy && onChangeModal(null)}
+    >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+      >
+        <View style={[styles.sheet, { backgroundColor: colors.paper, borderColor: colors.rule }]}>
+          <View style={[styles.header, { borderBottomColor: colors.rule }]}>
+            <Text numberOfLines={1} style={[styles.title, { color: colors.ink, fontFamily: fonts.display }]}>
+              {modalTitle}
+            </Text>
+            <TouchableOpacity
+              disabled={busy}
+              onPress={() => onChangeModal(null)}
+              style={[styles.closeBtn, { borderColor: colors.rule }]}
+            >
+              <X size={18} color={colors.dim} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+            {error && (
+              <View style={[styles.errorBox, { backgroundColor: colors.surface, borderColor: colors.rust }]}>
+                <Text style={[styles.errorText, { color: colors.rust, fontFamily: fonts.body }]}>
+                  {error}
+                </Text>
+              </View>
+            )}
+
+            {modal.kind === 'details' && item && (
+              <View style={styles.sectionGap}>
+                <View style={styles.metaRow}>
+                  <View style={[styles.kindPill, { backgroundColor: colors.hero }]}>
+                    <Text style={[styles.kindText, { color: colors.rust, fontFamily: fonts.body }]}>
+                      {item.kind.toUpperCase()}
+                    </Text>
+                  </View>
+                  {item.status === 'logged' && (
+                    <View style={styles.statusRow}>
+                      <CheckCircle2 size={15} color={colors.done} />
+                      <Text style={[styles.metaText, { color: colors.done, fontFamily: fonts.body }]}>
+                        Logged
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                <Text style={[styles.metaText, { color: colors.dim, fontFamily: fonts.body }]}>
+                  {itemDay?.city}
+                  {itemIso ? ` · ${formatClock(itemIso, itemDay?.timeZone)}` : ''}
+                  {item.distanceM ? ` · ${(item.distanceM / 1609.344).toFixed(1)} mi` : ''}
+                  {item.durationS ? ` · ${Math.max(1, Math.round(item.durationS / 60))} min` : ''}
+                </Text>
+
+                {!!item.note && (
+                  <View style={[styles.noteBox, { backgroundColor: colors.surface, borderColor: colors.rule }]}>
+                    <Text style={[styles.noteText, { color: colors.ink, fontFamily: fonts.body }]}>
+                      {item.note}
+                    </Text>
+                  </View>
+                )}
+
+                {!!item.mediaIds?.length && (
+                  <Text style={[styles.metaText, { color: colors.dim, fontFamily: fonts.body }]}>
+                    {item.mediaIds.length} attached photo(s)
+                  </Text>
+                )}
+
+                {!isDemo && item.revision !== undefined && (
+                  <View style={styles.sectionGap}>
+                    <TouchableOpacity
+                      disabled={busy}
+                      onPress={pickPhotos}
+                      style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
+                    >
+                      <Camera size={16} color={colors.rust} />
+                      <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+                        {pickedAssets.length > 0
+                          ? `${pickedAssets.length} photo(s) selected`
+                          : 'Add photos'}
+                      </Text>
+                    </TouchableOpacity>
+                    {pickedAssets.length > 0 && (
+                      <TouchableOpacity
+                        disabled={busy}
+                        onPress={handleUploadDetailMedia}
+                        style={[styles.primaryBtn, { backgroundColor: colors.rust }]}
+                      >
+                        {busy ? (
+                          <ActivityIndicator color="#ffffff" />
+                        ) : (
+                          <Text style={[styles.primaryBtnText, { fontFamily: fonts.body }]}>
+                            Upload media
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+
+                {item.status !== 'logged' && item.kind !== 'ride' && (
+                  <View style={styles.sectionGap}>
+                    <TouchableOpacity
+                      disabled={busy}
+                      onPress={() =>
+                        onChangeModal({
+                          kind: item.kind === 'trail' ? 'log-ride' : 'log-stop',
+                          item,
+                        })
+                      }
+                      style={[styles.primaryBtn, { backgroundColor: colors.rust }]}
+                    >
+                      {item.kind === 'trail' ? (
+                        <Bike size={17} color="#ffffff" />
+                      ) : (
+                        <MapPin size={17} color="#ffffff" />
+                      )}
+                      <Text style={[styles.primaryBtnText, { fontFamily: fonts.body }]}>
+                        Log {item.kind === 'trail' ? 'ride' : 'stop'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      disabled={busy}
+                      onPress={() =>
+                        onChangeModal({
+                          kind: existing ? 'reschedule' : 'add-stop',
+                          item,
+                        })
+                      }
+                      style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
+                    >
+                      <Clock size={16} color={colors.ink} />
+                      <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+                        {existing ? 'Reschedule' : 'Add to itinerary'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {(item.revision !== undefined || isDemo) && (
+                  <TouchableOpacity
+                    disabled={busy}
+                    onPress={() => onChangeModal({ kind: 'delete', item })}
+                    style={[styles.dangerBtn, { borderColor: colors.rust }]}
+                  >
+                    <Trash2 size={16} color={colors.rust} />
+                    <Text style={[styles.dangerBtnText, { color: colors.rust, fontFamily: fonts.body }]}>
+                      Delete {item.kind === 'ride' ? 'ride' : 'stop'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
+            {modal.kind === 'delete' && item && (
+              <View style={styles.sectionGap}>
+                <Text style={[styles.confirmText, { color: colors.ink, fontFamily: fonts.body }]}>
+                  Permanently delete “{item.name}”?
+                  {item.kind === 'ride' ? '' : ' Any linked ride will stay in your logbook.'}
+                </Text>
+                <Text style={[styles.metaText, { color: colors.dim, fontFamily: fonts.body }]}>
+                  This cannot be undone.
+                </Text>
+                <TouchableOpacity
+                  disabled={busy}
+                  onPress={handleDelete}
+                  style={[styles.primaryBtn, { backgroundColor: colors.rust }]}
+                >
+                  {busy ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={[styles.primaryBtnText, { fontFamily: fonts.body }]}>
+                      Delete permanently
+                    </Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  disabled={busy}
+                  onPress={() => onChangeModal(null)}
+                  style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
+                >
+                  <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {isForm && (
+              <View style={styles.sectionGap}>
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                    {modal.kind === 'log-ride' ? 'Ride name' : 'Place'}
+                  </Text>
+                  <View style={[styles.inputWrap, { backgroundColor: colors.surface, borderColor: colors.rule }]}>
+                    {showPlaceSearch && <Search size={16} color={colors.dim} />}
+                    <TextInput
+                      value={name}
+                      onChangeText={(text) => {
+                        setName(text)
+                        if (showPlaceSearch) setSelectedPoint(undefined)
+                      }}
+                      editable={!item}
+                      placeholder={
+                        showPlaceSearch
+                          ? 'Search place, city, or ZIP code'
+                          : modal.kind === 'log-ride'
+                            ? 'Ride name'
+                            : 'Place name'
+                      }
+                      placeholderTextColor={colors.dim}
+                      maxLength={100}
+                      style={[styles.input, { color: colors.ink, fontFamily: fonts.body }]}
+                    />
+                    {searching && <ActivityIndicator size="small" color={colors.rust} />}
+                  </View>
+                  {showPlaceSearch && searchResults.length > 0 && (
+                    <View style={[styles.suggestions, { backgroundColor: colors.surface, borderColor: colors.rule }]}>
+                      {searchResults.map((match) => (
+                        <TouchableOpacity
+                          key={`${match.name}-${match.point.join(',')}`}
+                          onPress={() => {
+                            setName(match.name)
+                            setSelectedPoint(match.point)
+                            setSearchResults([])
+                          }}
+                          style={[styles.suggestionRow, { borderBottomColor: colors.rule }]}
+                        >
+                          <MapPin size={14} color={colors.rust} />
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.suggestionText, { color: colors.ink, fontFamily: fonts.body }]}
+                          >
+                            {match.name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                    Trip day
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.dayPills}
+                  >
+                    {days.map((d) => {
+                      const active = d.id === selectedDayId
+                      const disabled = existing && item?.kind === 'trail'
+                      return (
+                        <TouchableOpacity
+                          key={d.id}
+                          disabled={disabled}
+                          onPress={() => setSelectedDayId(d.id)}
+                          style={[
+                            styles.dayPill,
+                            {
+                              backgroundColor: active ? colors.rust : colors.surface,
+                              borderColor: active ? colors.rust : colors.rule,
+                              opacity: disabled && !active ? 0.5 : 1,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.dayPillText,
+                              { color: active ? '#ffffff' : colors.ink, fontFamily: fonts.body },
+                            ]}
+                          >
+                            {d.date} · {d.city}
+                          </Text>
+                        </TouchableOpacity>
+                      )
+                    })}
+                  </ScrollView>
+                </View>
+
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                    Local time (HH:MM)
+                  </Text>
+                  <TextInput
+                    value={time}
+                    onChangeText={setTime}
+                    placeholder="12:00"
+                    placeholderTextColor={colors.dim}
+                    style={[
+                      styles.standaloneInput,
+                      { backgroundColor: colors.surface, borderColor: colors.rule, color: colors.ink, fontFamily: fonts.body },
+                    ]}
+                  />
+                </View>
+
+                {modal.kind === 'log-ride' && (
+                  <>
+                    <View style={styles.rowFields}>
+                      <View style={[styles.field, styles.halfField]}>
+                        <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                          Distance (mi)
+                        </Text>
+                        <TextInput
+                          value={distance}
+                          onChangeText={setDistance}
+                          keyboardType="decimal-pad"
+                          placeholder="12.5"
+                          placeholderTextColor={colors.dim}
+                          style={[
+                            styles.standaloneInput,
+                            { backgroundColor: colors.surface, borderColor: colors.rule, color: colors.ink, fontFamily: fonts.body },
+                          ]}
+                        />
+                      </View>
+                      <View style={[styles.field, styles.halfField]}>
+                        <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                          Duration (min)
+                        </Text>
+                        <TextInput
+                          value={duration}
+                          onChangeText={setDuration}
+                          keyboardType="number-pad"
+                          placeholder="45"
+                          placeholderTextColor={colors.dim}
+                          style={[
+                            styles.standaloneInput,
+                            { backgroundColor: colors.surface, borderColor: colors.rule, color: colors.ink, fontFamily: fonts.body },
+                          ]}
+                        />
+                      </View>
+                    </View>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        if (timerStart) {
+                          setTimerStart(undefined)
+                          setReviewTimer(true)
+                          setDuration(String(Math.max(1, Math.round(seconds / 60))))
+                        } else {
+                          setSeconds(0)
+                          setReviewTimer(false)
+                          setTimerStart(Date.now())
+                        }
+                      }}
+                      style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
+                    >
+                      <Timer size={16} color={colors.rust} />
+                      <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+                        {timerStart
+                          ? `Finish & review · ${new Date(seconds * 1000).toISOString().slice(11, 19)}`
+                          : reviewTimer
+                            ? 'Restart timer'
+                            : 'Start ride timer'}
+                      </Text>
+                    </TouchableOpacity>
+                    {!!timerStart && (
+                      <Text style={[styles.hintText, { color: colors.dim, fontFamily: fonts.body }]}>
+                        Keep this form open. Closing it discards the timer.
+                      </Text>
+                    )}
+                  </>
+                )}
+
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                    Notes
+                  </Text>
+                  <TextInput
+                    value={note}
+                    onChangeText={setNote}
+                    multiline
+                    numberOfLines={3}
+                    maxLength={4000}
+                    placeholder="Optional notes…"
+                    placeholderTextColor={colors.dim}
+                    style={[
+                      styles.standaloneInput,
+                      styles.textArea,
+                      { backgroundColor: colors.surface, borderColor: colors.rule, color: colors.ink, fontFamily: fonts.body },
+                    ]}
+                  />
+                </View>
+
+                {(modal.kind === 'log-stop' || modal.kind === 'log-ride') && !isDemo && (
+                  <TouchableOpacity
+                    disabled={busy}
+                    onPress={pickPhotos}
+                    style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
+                  >
+                    <Camera size={16} color={colors.rust} />
+                    <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+                      {pickedAssets.length > 0
+                        ? `${pickedAssets.length} photo(s) attached`
+                        : 'Attach photos'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  disabled={busy || !!timerStart}
+                  onPress={handleSave}
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: colors.rust, opacity: busy || timerStart ? 0.6 : 1 },
+                  ]}
+                >
+                  {busy ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={[styles.primaryBtnText, { fontFamily: fonts.body }]}>
+                      Save
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  )
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  sheet: {
+    maxHeight: '88%',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  title: {
+    flex: 1,
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: -0.6,
+    marginRight: 12,
+  },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: {
+    padding: 18,
+    paddingBottom: 36,
+  },
+  sectionGap: {
+    gap: 14,
+  },
+  errorBox: {
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  errorText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  kindPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  kindText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metaText: {
+    fontSize: 14,
+  },
+  noteBox: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  noteText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  confirmText: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  field: {
+    gap: 6,
+  },
+  rowFields: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  halfField: {
+    flex: 1,
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  input: {
+    flex: 1,
+    fontSize: 15,
+  },
+  standaloneInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 15,
+  },
+  textArea: {
+    height: 88,
+    paddingTop: 10,
+    textAlignVertical: 'top',
+  },
+  suggestions: {
+    borderWidth: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  suggestionText: {
+    flex: 1,
+    fontSize: 14,
+  },
+  dayPills: {
+    gap: 8,
+  },
+  dayPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  dayPillText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  hintText: {
+    fontSize: 12,
+  },
+  primaryBtn: {
+    height: 48,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  primaryBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  outlineBtn: {
+    height: 46,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  outlineBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  dangerBtn: {
+    height: 46,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  dangerBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+})

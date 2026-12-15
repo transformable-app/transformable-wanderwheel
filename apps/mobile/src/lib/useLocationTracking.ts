@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as Location from 'expo-location'
-import { api } from './api'
+import { createApiClient } from './api'
+import { useSession } from '@/auth/AuthProvider'
+import { useServer } from '@/config/ServerProvider'
+import { useTrip } from './TripContext'
+import { isTransientError } from '@/cache/network'
+import { offlineQueue } from '@/cache/offlineQueue'
 
 export type LocationTrackingState = {
   sharing: boolean
@@ -9,7 +14,12 @@ export type LocationTrackingState = {
   toggle: () => Promise<void>
 }
 
-export function useLocationTracking(tripId?: string | null): LocationTrackingState {
+export function useLocationTracking(tripIdOverride?: string | null): LocationTrackingState {
+  const { token } = useSession()
+  const { origin } = useServer()
+  const { tripId: activeTripId, cacheScope } = useTrip()
+  const tripId = tripIdOverride ?? activeTripId
+
   const [sharing, setSharing] = useState(false)
   const [coords, setCoords] = useState<[number, number] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -23,10 +33,11 @@ export function useLocationTracking(tripId?: string | null): LocationTrackingSta
     const shareId = shareIdRef.current
     shareIdRef.current = null
     setSharing(false)
-    if (tripId && shareId) {
-      await api.trip(tripId).revoke(shareId).catch(() => {})
+    if (tripId && shareId && origin && token) {
+      const client = createApiClient(origin, async () => token)
+      await client.trip(tripId).revoke(shareId).catch(() => {})
     }
-  }, [tripId])
+  }, [tripId, origin, token])
 
   const start = useCallback(async () => {
     setError(null)
@@ -36,27 +47,49 @@ export function useLocationTracking(tripId?: string | null): LocationTrackingSta
       return
     }
 
-    if (tripId) {
+    const client = origin && token ? createApiClient(origin, async () => token) : null
+
+    if (tripId && client) {
       try {
-        const created = await api.trip(tripId).share({ recipients: [], durationMinutes: 240 })
+        const created = await client.trip(tripId).share({ recipients: [], durationMinutes: 240 })
         shareIdRef.current = created.id
       } catch {
-        // Continue with local tracking even if backend share creation fails
+        // Continue with local tracking and queue samples when offline
       }
     }
 
     const sendSample = (loc: Location.LocationObject) => {
       const lng = loc.coords.longitude
       const lat = loc.coords.latitude
+      const observedAt = new Date(loc.timestamp).toISOString()
       setCoords([lng, lat])
-      if (tripId && shareIdRef.current) {
-        void api
+
+      if (!tripId) return
+
+      const payload = { point: [lng, lat] as [number, number], observedAt }
+      const shareId = shareIdRef.current
+
+      if (client && shareId) {
+        void client
           .trip(tripId)
-          .send(shareIdRef.current, {
-            point: [lng, lat],
-            observedAt: new Date(loc.timestamp).toISOString(),
+          .send(shareId, payload)
+          .catch((err) => {
+            if (isTransientError(err) && cacheScope) {
+              void offlineQueue.enqueue(cacheScope, {
+                kind: 'location_sample',
+                tripId,
+                shareId,
+                payload,
+              })
+            }
           })
-          .catch(() => {})
+      } else if (cacheScope) {
+        void offlineQueue.enqueue(cacheScope, {
+          kind: 'location_sample',
+          tripId,
+          shareId: null,
+          payload,
+        })
       }
     }
 
@@ -78,7 +111,7 @@ export function useLocationTracking(tripId?: string | null): LocationTrackingSta
       sendSample,
     )
     setSharing(true)
-  }, [tripId])
+  }, [tripId, origin, token, cacheScope])
 
   const toggle = useCallback(async () => {
     if (sharing) {

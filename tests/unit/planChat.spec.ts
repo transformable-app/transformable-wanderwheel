@@ -85,3 +85,38 @@ it('rejects invented stop identities, progress edits, and dates outside the loca
   next.stops[0].body.scheduledAt = '2026-06-17T18:00:00Z'
   expect(() => validatePlan(next, current)).toThrow('DATE_OUTSIDE_DAY')
 })
+it('rejects setting a new or changed day date in the past', async () => {
+  const { tripCreate, localDate } = await import('@/lib/wanderwheel/schema')
+  const next = structuredClone(current)
+  next.body.days[0].date = '2020-01-01'
+  expect(() => validatePlan(next, current)).toThrow('PAST_DATE_NOT_ALLOWED')
+
+  const baseTrip = {
+    clientId: '11111111-1111-4111-8111-111111111111',
+    title: 'Test Trip',
+    origin: 'Portland, OR',
+    originPoint: [-122.6765, 45.5231] as [number, number],
+    currentDayId: 'day-1',
+    plannedDistanceM: 1000,
+    traveledDistanceM: 0,
+    status: 'planned' as const,
+    days: [
+      {
+        id: 'day-1',
+        date: '2020-01-01',
+        city: 'Astoria',
+        region: 'OR',
+        timeZone: 'America/Los_Angeles',
+        center: [-123.8313, 46.1879] as [number, number],
+      },
+    ],
+  }
+  expect(tripCreate.safeParse(baseTrip).success).toBe(false)
+  const today = localDate(new Date().toISOString(), 'America/Los_Angeles')
+  expect(
+    tripCreate.safeParse({
+      ...baseTrip,
+      days: [{ ...baseTrip.days[0], date: today }],
+    }).success,
+  ).toBe(true)
+})
