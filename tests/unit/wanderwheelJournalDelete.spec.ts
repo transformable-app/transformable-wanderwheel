@@ -1,0 +1,113 @@
+import { createElement } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import Journal from '@/components/Journal'
+
+const state = vi.hoisted(() => ({ deleted: false, role: 'owner' }))
+const deleteStop = vi.hoisted(() =>
+  vi.fn(async () => {
+    state.deleted = true
+  }),
+)
+vi.mock('@/lib/wanderwheel/client', async (original) => ({
+  ...(await original<object>()),
+  wanderwheel: () => {
+    const trip = {
+      id: 'b'.repeat(24),
+      title: 'Summer',
+      revision: 1,
+      get myRole() {
+        return state.role
+      },
+      origin: 'Chicago',
+      originPoint: [-87, 41],
+      status: 'active',
+      members: [],
+      currentDayId: 'day-1',
+      plannedDistanceM: 100,
+      traveledDistanceM: 0,
+      days: [1, 2].map((n) => ({
+        id: 'day-' + n,
+        city: 'Chicago',
+        region: 'IL',
+        date: '2026-06-1' + n,
+        timeZone: 'America/Chicago',
+        center: [-87, 41],
+      })),
+    }
+    return {
+      trips: async () => ({ docs: [trip], hasNextPage: false }),
+      nearby: async () => ({ docs: [], hasNextPage: false }),
+      trip: () => ({
+        read: async () => trip,
+        day: async (id: string) => ({
+          nearby: [],
+          timeline:
+            id === 'day-1' && !state.deleted
+              ? [
+                  {
+                    id: 'c'.repeat(24),
+                    revision: 2,
+                    dayId: id,
+                    kind: 'stop',
+                    name: 'Lake picnic',
+                    scheduledAt: '2026-06-11T18:00:00Z',
+                    status: 'planned',
+                  },
+                ]
+              : [],
+        }),
+        logbook: async () => ({
+          docs: [],
+          hasNextPage: false,
+          rideCount: 0,
+          totalRideDistanceM: 0,
+        }),
+        route: async () => ({ route: null }),
+        planVersions: async () => ({ revision: 1, versions: [] }),
+        deleteStop,
+      }),
+    }
+  },
+}))
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  state.deleted = false
+  state.role = 'owner'
+  deleteStop.mockClear()
+})
+async function start() {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    Response.json(String(input).includes('/api/users/me') ? { user: { id: 'owner' } } : {}),
+  )
+  render(createElement(Journal))
+  await screen.findByRole('button', { name: /Lake picnic/ })
+}
+it('confirms saved-entry deletion and refreshes the itinerary', async () => {
+  await start()
+  fireEvent.click(screen.getByRole('button', { name: /Lake picnic/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete stop' }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText(/Permanently delete/).textContent).toContain('Lake picnic')
+  expect(deleteStop).not.toHaveBeenCalled()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }))
+  await waitFor(() => expect(deleteStop).toHaveBeenCalledWith('c'.repeat(24), 2))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Lake picnic/ })).toBeNull())
+})
+it('allows canceling trip deletion before any write', async () => {
+  await start()
+  fireEvent.click(screen.getByRole('button', { name: 'My trips' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete trip' }))
+  expect(screen.getByText(/all its days, stops, rides/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(state.deleted).toBe(false)
+})
+it('hides delete controls for viewers', async () => {
+  state.role = 'viewer'
+  await start()
+  expect(screen.queryByRole('button', { name: 'Delete day' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Lake picnic/ }))
+  expect(screen.queryByRole('button', { name: 'Delete stop' })).toBeNull()
+})

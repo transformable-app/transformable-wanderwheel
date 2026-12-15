@@ -42,7 +42,7 @@ it('queues missing upcoming trips once and runs only discovery tasks', async () 
     traveledDistanceM: 0,
   }
   find
-    .mockResolvedValueOnce({ docs: [{ input: { tripId: 'pending' } }] })
+    .mockResolvedValueOnce({ docs: [{ input: { tripId: 'pending', dayId: 'a' } }] })
     .mockResolvedValueOnce({
       docs: [
         { id: 'pending', body },
@@ -59,7 +59,7 @@ it('queues missing upcoming trips once and runs only discovery tasks', async () 
   })
   expect(queue).toHaveBeenCalledExactlyOnceWith({
     task: 'enrichWanderwheelTrip',
-    input: { tripId: 'new' },
+    input: { tripId: 'new', dayId: 'a', publishPlan: true },
     req,
     overrideAccess: false,
   })

@@ -201,7 +201,10 @@ export async function searchPlacesAlongRoute({
 
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new PlacesError(`Places API along-route error (${res.status}): ${text.slice(0, 300)}`, 503)
+    throw new PlacesError(
+      `Places API along-route error (${res.status}): ${text.slice(0, 300)}`,
+      503,
+    )
   }
 
   const data = (await res.json().catch(() => ({}))) as { places?: unknown[] }
@@ -275,4 +278,43 @@ export async function getPlaceDetails(
   }
 
   return normalized
+}
+
+// Text Search has no bicycle-trail type. Limit it to a local rectangle and
+// require a cycling-specific name before treating a result as a ride.
+export async function searchBikeTrails(center: [number, number], signal: AbortSignal) {
+  const [lng, lat] = center
+  const dx = Math.min(180, 0.46 / Math.cos((lat * Math.PI) / 180))
+  const response = await fetch('https://places.googleapis.com/v1/places:searchText', {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': getPlacesApiKey(),
+      'X-Goog-FieldMask': ESSENTIALS_MASK,
+    },
+    body: JSON.stringify({
+      textQuery: 'bicycle trails, paved bike paths and gravel rail trails',
+      maxResultCount: 20,
+      locationRestriction: {
+        rectangle: {
+          low: { latitude: Math.max(-90, lat - 0.46), longitude: Math.max(-180, lng - dx) },
+          high: { latitude: Math.min(90, lat + 0.46), longitude: Math.min(180, lng + dx) },
+        },
+      },
+    }),
+  })
+  if (!response.ok) throw new PlacesError('Bicycle trail search failed', response.status)
+  const data = (await response.json()) as { places?: unknown[] }
+  return (data.places ?? [])
+    .map(normalizePlace)
+    .filter(
+      (p): p is NormalizedPlace =>
+        !!p &&
+        /\b(bike|biking|bicycle|cycling|mtb|bikeway|cycleway|rail[ -]?trail|multi[ -]?use)\b/i.test(
+          p.name,
+        ) &&
+        /\b(trails?|trailheads?|paths?|greenway|bikeway|cycleway|railtrail)\b/i.test(p.name) &&
+        !/\b(rentals?|shop|store|repair|hiking only)\b/i.test(p.name),
+    )
 }

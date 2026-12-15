@@ -20,6 +20,7 @@ export function planDay(
   used: Set<string>,
   alternatives: StopSuggestion[] = [],
   existing: z.infer<typeof savedStop>[] = [],
+  flexibleStay?: z.infer<typeof savedStop>,
 ) {
   const nearby = listings.filter((p) => haversineM(day.center, p.point) <= 25000)
   const pick = (items: Listing[]) => items.find((p) => !used.has(p.id)) ?? items.at(0)
@@ -61,6 +62,7 @@ export function planDay(
   const via = day.viaName && !used.has(day.viaName) ? day.viaName : undefined
   const center = via ? day.center : (stop?.point ?? alternative?.point ?? day.center)
   const anchors = existing.flatMap((p) => (p.point ? [p.point] : []))
+  if (flexibleStay?.point) anchors.push(flexibleStay.point)
   if (!savedVisit) anchors.push(center)
   if (!savedRide && ride) anchors.push(ride.point)
   if (!anchors.length) anchors.push(day.center)
@@ -132,7 +134,10 @@ export function planDay(
       },
       slots('13:00', '10:30', '15:30', '17:30'),
     )
-  if ((camp || lodging) && !existing.some((p) => p.kind === 'camp')) {
+  if (flexibleStay) {
+    // Keep the selected lodging and move check-in earlier for evening events.
+    add(flexibleStay, slots('18:00', '16:30', '20:00', '21:30', '15:00'))
+  } else if ((camp || lodging) && !existing.some((p) => p.kind === 'camp')) {
     add(
       {
         kind: 'camp',

@@ -21,7 +21,7 @@ export type TrailRecommendInput = z.infer<typeof trailRecommendInput>
 export type RecommendedTrail = {
   id: string
   name: string
-  difficulty: 'easy' | 'moderate' | 'hard'
+  difficulty?: 'easy' | 'moderate' | 'hard'
   distanceM?: number
   gainM?: number
   surface?: 'paved' | 'gravel' | 'dirt' | 'mixed'
@@ -114,7 +114,7 @@ export async function recommendTrails({
     filteredCandidates.push({
       id: String(doc.id),
       name: doc.title,
-      difficulty: doc.difficulty || 'easy',
+      difficulty: doc.difficulty || undefined,
       distanceM: doc.distanceM || undefined,
       gainM: doc.gainM || undefined,
       surface: doc.surface || undefined,

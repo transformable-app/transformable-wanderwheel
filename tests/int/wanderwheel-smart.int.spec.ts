@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { getPayload, handleEndpoints } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import config from '@/payload.config'
+import { supplementPlaces } from '@/jobs/wanderwheelPlaceFallback'
 import { enrichTrip } from '@/jobs/enrichWanderwheelTrip'
 import { runEventsIngestion } from '@/jobs/ingestWanderwheelEvents'
 import { runTrailsIngestion } from '@/jobs/ingestWanderwheelTrails'
@@ -476,6 +477,10 @@ describe.skipIf(!usesTestDatabase)('Wanderwheel Phase 1 & 2 integration', () => 
             },
             {
               type: 'node',
+              id: 888003, lat: 41.88, lon: -87.64, tags: { tourism: 'viewpoint', name: 'Lake View' },
+            },
+            {
+              type: 'node',
               id: 888002, lat: 41.88, lon: -87.64, tags: { amenity: 'fuel', name: 'Test Gas' },
             },
             {
@@ -523,7 +528,12 @@ describe.skipIf(!usesTestDatabase)('Wanderwheel Phase 1 & 2 integration', () => 
     expect(await trailPointOf('osm-rel-777002')).toEqual([-87.95, 42.05])
 
     const ut1 = await runUtilitiesIngestion(payload, { center: [-87.64, 41.88], timeZone: 'America/Chicago' })
-    expect(ut1.ingestedCount).toBe(2)
+    expect(ut1.ingestedCount).toBe(3)
+    const scenic = await payload.find({
+      collection: 'discoveries',
+      where: { externalId: { equals: 'osm-node-888003' } },
+    })
+    expect(scenic.docs[0]).toMatchObject({ kind: 'stop', title: 'Lake View', _status: 'published' })
     const ut2 = await runUtilitiesIngestion(payload, { center: [-87.64, 41.88], timeZone: 'America/Chicago' })
     expect(ut2.ingestedCount).toBe(0)
 
@@ -698,6 +708,27 @@ describe.skipIf(!usesTestDatabase)('Wanderwheel Phase 1 & 2 integration', () => 
       200,
     )
     expect(strictTrails.trails.map((t: any) => t.name)).toEqual(['Lakefront Trail'])
+
+    // A failed map provider must not leave the catalog empty.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const types = JSON.parse(String(init?.body)).includedTypes
+      const name = types?.[0] ?? 'Prairie Bike Trail'
+      const place = (text: string) => ({
+        id: text, displayName: { text }, location: { latitude: 45.55, longitude: -94.2 },
+      })
+      return Response.json({ places: types ? [place(name)] : [place(name), place('Hiking Trail'), place('Bike Trail Rentals')] })
+    })
+    const target = { id:'day-4', city:'St Cloud', region:'MN', date:'2099-06-16', timeZone:'America/Chicago', center:[-94.2,45.55] as [number,number] }
+    expect(await supplementPlaces(payload,target)).toEqual({stop:1,gas:1,camp:1,trail:1})
+    expect(await supplementPlaces(payload,target)).toEqual({stop:0,gas:0,camp:0,trail:0})
+    const bike = (await payload.find({collection:'discoveries',where:{title:{equals:'Prairie Bike Trail'}}})).docs[0]
+    expect(bike).toMatchObject({kind:'trail',trailTags:['bike'],_status:'published'})
+    expect(bike.distanceM).toBeFalsy()
+    expect(Date.parse(bike.expiresAt!)).toBeGreaterThan(Date.now())
+    for (const [name,key] of [['discoveries','expiresAt'],['_discoveries_versions','version.expiresAt']]) {
+      const indexes=await db.collection(name).indexes()
+      expect(indexes.some(index=>index.key[key]===1 && index.expireAfterSeconds===0)).toBe(true)
+    }
 
     // 14. wanderwheel-cache cannot be accessed over public REST API even by logged-in users
     await call('wanderwheel-cache', 'GET', undefined, owner.token, 403)

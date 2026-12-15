@@ -183,6 +183,9 @@ export default buildConfig({
       await mongo
         .collection('trip-shares')
         .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expireShares' })
+      // Expire temporary Places listings and their Payload draft/version copies.
+      await mongo.collection('discoveries').createIndex({expiresAt:1},{expireAfterSeconds:0})
+      await mongo.collection('_discoveries_versions').createIndex({'version.expiresAt':1},{expireAfterSeconds:0})
       // Payload pluralizes this collection and may already have a plain date index.
       const cache = mongo.collection('wanderwheel-caches')
       const indexes = await cache.indexes().catch((error: {code?:number}) => {

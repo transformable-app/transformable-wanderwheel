@@ -55,6 +55,7 @@ export const tripCreate = z.strictObject({
 })
 const common = { name, dayId: name, note: z.string().max(4000).nullable().optional() }
 const instant = z.iso.datetime()
+const mediaIds = z.array(id).max(20).refine((ids) => new Set(ids).size === ids.length).optional()
 export const stop = z
   .strictObject({
     ...common,
@@ -63,6 +64,7 @@ export const stop = z
     visitedAt: instant.optional(),
     point: point.optional(),
     discoveryId: id.optional(),
+    mediaIds,
   })
   .refine((s) => !!(s.scheduledAt || s.visitedAt) && !(s.kind === 'trail' && s.visitedAt))
 export const stopCreate = z.strictObject({ clientId, ...stop.shape })
@@ -71,6 +73,7 @@ export const stopPatch = z.strictObject({
   note: common.note,
   scheduledAt: instant.optional(),
   visitedAt: instant.optional(),
+  mediaIds,
 })
 export const ride = z.strictObject({
   ...common,
@@ -81,7 +84,9 @@ export const ride = z.strictObject({
   source: z.enum(['manual', 'timer']),
   stopId: id.optional(),
   discoveryId: id.optional(),
+  mediaIds,
 })
+export const ridePatch = z.strictObject({ mediaIds })
 export const members = z
   .array(z.strictObject({ user: id, role: z.enum(['editor', 'viewer']) }))
   .max(50)

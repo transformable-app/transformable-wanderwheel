@@ -1,7 +1,15 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 import { adminOnly } from '@/access/adminOnly'
 import { publishTripPlan } from '@/lib/wanderwheel/publishTripPlan'
-import { details, localDate } from '@/lib/wanderwheel/schema'
+import { details, localDate, savedStop } from '@/lib/wanderwheel/schema'
+
+const discoveryTasks = [
+  'enrichWanderwheelTrip',
+  'ingestWanderwheelEvents',
+  'ingestWanderwheelTrails',
+  'ingestWanderwheelUtilities',
+  'ingestWanderwheelLodging',
+]
 
 function upcoming(body: unknown) {
   const parsed = details.safeParse(body)
@@ -22,6 +30,12 @@ async function queueMissingTrips(req: PayloadRequest) {
     where: {
       and: [
         { taskSlug: { equals: 'enrichWanderwheelTrip' } },
+        {
+          or: [
+            { processing: { not_equals: true } },
+            { updatedAt: { greater_than: new Date(Date.now() - 300000).toISOString() } },
+          ],
+        },
         { completedAt: { exists: false } },
         { hasError: { not_equals: true } },
       ],
@@ -49,13 +63,12 @@ async function queueMissingTrips(req: PayloadRequest) {
       const days = upcoming(trip.body)
       if (!days.length) continue
       tripIds.push(trip.id)
-      // A normal enrichment job handles the first three days. The manual run
-      // also covers every remaining day in its own request.
-      for (const dayId of [undefined, ...days.slice(3).map((day) => day.id)]) {
+      // Each manual job publishes its own day even if the dashboard disconnects.
+      for (const { id: dayId } of days) {
         if (queued.has(JSON.stringify([trip.id, dayId]))) continue
         await payload.jobs.queue({
           task: 'enrichWanderwheelTrip',
-          input: { tripId: trip.id, ...(dayId ? { dayId } : {}) },
+          input: { tripId: trip.id, dayId, publishPlan: true },
           req,
           overrideAccess: false,
         })
@@ -65,11 +78,61 @@ async function queueMissingTrips(req: PayloadRequest) {
   }
 }
 
+// Read persisted entries so writes by concurrent workers are included too.
+async function discoverySummary(req: PayloadRequest) {
+  const opts = { req, overrideAccess: false, depth: 0, pagination: false } as const
+  const { docs: trips } = await req.payload.find({
+    ...opts,
+    collection: 'trips',
+    select: { body: true },
+  })
+  const days = new Map(trips.map((t) => [t.id, new Set(upcoming(t.body).map((d) => d.id))]))
+  const revisions: Record<string, number> = {}
+  const counts = { stops: 0, fuel: 0, stays: 0, trails: 0, openRides: 0, events: 0 }
+  for (const [id, dayIds] of days) {
+    if (!dayIds.size) continue
+    const { docs } = await req.payload.find({
+      ...opts,
+      collection: 'stops',
+      select: { body: true, revision: true },
+      where: { and: [{ trip: { equals: id } }, { dayId: { in: [...dayIds] } }] },
+    })
+    for (const doc of docs) {
+      const parsed = savedStop.safeParse(doc.body)
+      if (!parsed.success) continue
+      const entry = parsed.data
+      revisions[doc.id] = doc.revision
+      if (entry.kind === 'camp') counts.stays++
+      else if (entry.kind === 'event') counts.events++
+      else if (entry.kind === 'trail') {
+        if (
+          !entry.point &&
+          entry.note === 'Open ride time. Choose a local route before setting out.'
+        )
+          counts.openRides++
+        else counts.trails++
+      } else if (entry.name.startsWith('Gas · ')) counts.fuel++
+      else counts.stops++
+    }
+  }
+  const { docs: jobs } = await req.payload.find({
+    ...opts,
+    collection: 'payload-jobs',
+    select: { processing: true, hasError: true },
+    where: { and: [{ taskSlug: { in: discoveryTasks } }, { completedAt: { exists: false } }] },
+  })
+  const queue = { processing: 0, pending: 0, failed: 0 }
+  for (const job of jobs)
+    queue[job.hasError ? 'failed' : job.processing ? 'processing' : 'pending']++
+  return Response.json({ revisions, counts, queue })
+}
+
 export const runDiscovery: Endpoint = {
   path: '/wanderwheel/run-discovery',
   method: 'post',
   handler: async (req) => {
     if (!adminOnly({ req })) return Response.json({ error: 'Admin required' }, { status: 403 })
+    if (req.query.summary === '1') return discoverySummary(req)
     const id = req.query.publish
     if (id !== undefined) {
       if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id))
@@ -87,12 +150,40 @@ export const runDiscovery: Endpoint = {
       const previous = req.context.wanderwheel
       try {
         req.context.wanderwheel = true
-        return Response.json(await publishTripPlan(req, trip, days, 'refresh'))
+        return Response.json(
+          await publishTripPlan(req, trip, days, req.query.seed === '1' ? 'seed' : 'refresh'),
+        )
       } finally {
         req.context.wanderwheel = previous
       }
     }
     const tripIds = req.query.start === '1' ? await queueMissingTrips(req) : undefined
+    if (tripIds && req.query.prepare === '1') {
+      const jobs = await req.payload.find({
+        collection: 'payload-jobs',
+        req,
+        overrideAccess: false,
+        depth: 0,
+        pagination: false,
+        select: { taskSlug: true, processing: true },
+        sort: 'createdAt',
+        where: {
+          and: [
+            { taskSlug: { in: discoveryTasks } },
+            { completedAt: { exists: false } },
+            { hasError: { not_equals: true } },
+          ],
+        },
+      })
+      return Response.json({
+        tripIds,
+        jobIds: jobs.docs.filter((job) => !job.processing).map((job) => job.id),
+        processing: jobs.docs.filter((job) => job.processing).length,
+      })
+    }
+    const jobId = req.query.job
+    if (jobId !== undefined && (typeof jobId !== 'string' || !/^[a-f0-9]{24}$/.test(jobId)))
+      return Response.json({ error: 'Invalid job' }, { status: 400 })
     // One job per request keeps long discovery runs from sharing one HTTP timeout.
     const result = await req.payload.jobs.run({
       req,
@@ -100,14 +191,9 @@ export const runDiscovery: Endpoint = {
       allQueues: true,
       limit: 1,
       where: {
+        ...(jobId ? { id: { equals: jobId } } : {}),
         taskSlug: {
-          in: [
-            'enrichWanderwheelTrip',
-            'ingestWanderwheelEvents',
-            'ingestWanderwheelTrails',
-            'ingestWanderwheelUtilities',
-            'ingestWanderwheelLodging',
-          ],
+          in: discoveryTasks,
         },
       },
     })

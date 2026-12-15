@@ -5,6 +5,7 @@ import { projectFuelStops } from '@/lib/wanderwheel/fuelStops'
 import { refineDayCenters, routeDays } from '@/lib/wanderwheel/routeDays'
 import { publishTripPlan } from '@/lib/wanderwheel/publishTripPlan'
 import * as s from '@/lib/wanderwheel/schema'
+import { supplementPlaces } from './wanderwheelPlaceFallback'
 import { runEventsIngestion } from './ingestWanderwheelEvents'
 import { runTrailsIngestion } from './ingestWanderwheelTrails'
 import { runUtilitiesIngestion } from './ingestWanderwheelUtilities'
@@ -113,16 +114,14 @@ export async function enrichTrip(
   const days = await refineDayCenters(upcoming, originals, payload)
 
   for (const day of days) {
-    try {
-      const trails = await runTrailsIngestion(payload, {
-        center: day.center,
-        radiusKm: 25,
-        timeZone: day.timeZone,
+    // Event searches use a separate provider and need not wait for Overpass.
+    const events = runEventsIngestion(payload, {}, day)
+      .then((result) => {
+        output.eventsIngested += result.ingestedCount
       })
-      output.trailsIngested += trails.ingestedCount
-    } catch (err) {
-      payload.logger.warn({ msg: `Trip enrichment trail ingestion failed for ${day.city}`, err })
-    }
+      .catch((err) => {
+        payload.logger.warn({ msg: `Trip enrichment event ingestion failed for ${day.city}`, err })
+      })
     try {
       const utilities = await runUtilitiesIngestion(payload, {
         center: day.center,
@@ -143,16 +142,25 @@ export async function enrichTrip(
     } catch (err) {
       payload.logger.warn({ msg: `Trip enrichment lodging ingestion failed for ${day.city}`, err })
     }
-  }
-
-  // Ground the search in the itinerary date and the actual route location.
-  for (const day of days) {
     try {
-      const events = await runEventsIngestion(payload, {}, day)
-      output.eventsIngested += events.ingestedCount
+      const trails = await runTrailsIngestion(payload, {
+        center: day.center,
+        radiusKm: 25,
+        timeZone: day.timeZone,
+      })
+      output.trailsIngested += trails.ingestedCount
     } catch (err) {
-      payload.logger.warn({ msg: `Trip enrichment event ingestion failed for ${day.city}`, err })
+      payload.logger.warn({ msg: `Trip enrichment trail ingestion failed for ${day.city}`, err })
     }
+    try {
+      const added = await supplementPlaces(payload, day)
+      output.trailsIngested += added.trail
+      output.utilitiesIngested += added.stop + added.gas
+      output.lodgingIngested += added.camp
+    } catch (err) {
+      payload.logger.warn({ msg: 'Could not supplement day discoveries', err })
+    }
+    await events
   }
 
   return output
@@ -172,7 +180,7 @@ export const enrichWanderwheelTripTask: TaskConfig<{
   handler: async ({ input, req }) => {
     const payload = req.payload
     const output = await enrichTrip(payload, input.tripId, input.dayId)
-    // Only trips created with automatic planning opt into background writes.
+    // Only automatic plans and explicit dashboard runs opt into writes.
     // Re-read after provider calls so edits made during discovery are respected.
     if (input.publishPlan) {
       const previous = req.context.wanderwheel
@@ -190,7 +198,11 @@ export const enrichWanderwheelTripTask: TaskConfig<{
           const body = s.details.parse(trip.body)
           const now = new Date().toISOString()
           const upcoming = body.days
-            .filter((day) => day.date >= s.localDate(now, day.timeZone))
+            .filter(
+              (day) =>
+                (!input.dayId || day.id === input.dayId) &&
+                day.date >= s.localDate(now, day.timeZone),
+            )
             .slice(0, 3)
           if (upcoming.length && ['planned', 'active'].includes(body.status))
             await publishTripPlan(req, trip, upcoming, 'refresh')

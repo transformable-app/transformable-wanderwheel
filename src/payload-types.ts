@@ -5492,6 +5492,7 @@ export interface Discovery {
   image?: (string | null) | Media;
   sourceUrl?: string | null;
   attribution?: string | null;
+  expiresAt?: string | null;
   externalId?: string | null;
   rank?: number | null;
   startsAt?: string | null;
@@ -6489,6 +6490,7 @@ export interface DiscoveriesSelect<T extends boolean = true> {
   image?: T;
   sourceUrl?: T;
   attribution?: T;
+  expiresAt?: T;
   externalId?: T;
   rank?: T;
   startsAt?: T;

@@ -511,6 +511,9 @@ describe('Journal New trip Google Directions integration', () => {
           members: [{ user: 'u1', role: 'owner' }],
         })
       }
+      if (url.pathname === '/api/mobile/v1/trips/trip-1/days/day-1') {
+        return Response.json({ timeline: [], nearby: [], nearbyStatus: 'ok' })
+      }
       if (url.pathname === '/api/mobile/v1/trips/trip-1/route') {
         return Response.json({ route })
       }

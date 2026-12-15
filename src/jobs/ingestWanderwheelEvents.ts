@@ -132,7 +132,7 @@ export async function runEventsIngestion(
   for (const target of targets) {
     const cityKey = target.center.map((v) => v.toFixed(2)).join(',')
     const location = target.date
-      ? `within 15 km of latitude ${target.center[1]}, longitude ${target.center[0]} on ${target.date} (${target.timeZone})`
+      ? `within 15 km of ${target.city.includes(' en route to ') ? '' : target.city + ', '}latitude ${target.center[1]}, longitude ${target.center[0]} on ${target.date} (${target.timeZone})`
       : `in ${target.city}, ${target.region} between ${today} and ${windowEnd}`
     const cacheKey = `events-ingest:v2:${cityKey}:${target.date ?? windowDays}:${autoPublish}:w${weekNumber}`
 
@@ -143,7 +143,7 @@ export async function runEventsIngestion(
 
     try {
       const prompt = [
-        `Find 3 to 5 real upcoming public festivals, events, concerts, farmer markets, fairs, or sporting events ${location}. Return an empty events array if no sourced event matches. Never guess dates or venues.`,
+        `Find up to 3 real upcoming public festivals, events, concerts, farmer markets, fairs, or sporting events ${location}. Return an empty events array if no sourced event matches. Never guess dates or venues.`,
         'For each event, return:',
         '- "title": concise name of the event',
         '- "summary": 1-2 sentence description',
@@ -162,6 +162,8 @@ export async function runEventsIngestion(
         prompt,
         zodSchema: geminiEventsResponseSchema,
         useSearchGrounding: true,
+        maxOutputTokens: 8192,
+        signal: AbortSignal.timeout(55000),
       })
 
       let matched = 0

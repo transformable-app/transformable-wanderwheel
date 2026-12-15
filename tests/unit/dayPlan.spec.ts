@@ -111,3 +111,27 @@ it('includes fuel alongside a landmark and uses a gravel trail beyond 25 km', ()
     'Gravel Greenway',
   ])
 })
+
+it('keeps generated lodging and makes room for a fixed evening event', () => {
+  const stay = {
+    kind: 'camp' as const,
+    dayId: day.id,
+    name: 'River Inn',
+    point: day.center,
+    scheduledAt: '2026-06-16T23:00:00.000Z',
+  }
+  const event = {
+    id: '1'.repeat(24),
+    kind: 'event' as const,
+    title: 'Music',
+    point: day.center,
+    startsAt: '2026-06-17T00:00:00Z',
+  }
+  const plan = planDay(day, [event], new Set(), [], [], stay)
+  expect(plan.find((p) => p.kind === 'camp')).toMatchObject({
+    name: 'River Inn',
+    scheduledAt: '2026-06-16T21:30:00.000Z',
+  })
+  expect(plan.find((p) => p.kind === 'event')?.name).toBe('Music')
+  expect(planDay(day, [event], new Set(), [], [stay]).some((p) => p.kind === 'event')).toBe(false)
+})

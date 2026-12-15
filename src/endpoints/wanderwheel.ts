@@ -1,4 +1,6 @@
 import type { Endpoint, PayloadRequest, Where } from 'payload'
+import { initTransaction, commitTransaction, killTransaction } from 'payload'
+import { deleteTripChildren, unlinkStopRides } from '@/collections/Wanderwheel'
 import type { Discovery, Trip, Stop, Ride } from '@/payload-types'
 import type { MongooseAdapter } from '@payloadcms/db-mongodb'
 import {
@@ -7,7 +9,7 @@ import {
   validatePlan,
   type PlanSnapshot,
 } from '@/lib/wanderwheel/planChat'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { tripSlug } from '@/lib/wanderwheel/tripSlug'
 import { z } from 'zod'
 import { adminOnly } from '@/access/adminOnly'
@@ -32,6 +34,8 @@ import { hasNrelApiKey } from '@/lib/wanderwheel/evStops'
 import { getCached, setCached } from '@/lib/wanderwheel/cache'
 import { runEventsIngestion } from '@/jobs/ingestWanderwheelEvents'
 import * as s from '@/lib/wanderwheel/schema'
+import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
+import { getConfiguredPublicSiteURL } from '@/utilities/getURL'
 
 class Problem extends Error {
   constructor(
@@ -76,6 +80,7 @@ const serializeStop = (d: Stop, done = false) => {
 const serializeRide = (d: Ride) => ({
   ...s.ride.parse(d.body),
   id: d.id,
+  revision: d.revision,
   authorId: id(d.creator),
   kind: 'ride',
 })
@@ -130,7 +135,7 @@ async function handle(req: PayloadRequest, action: string) {
   const follower = user.roleNames?.includes('Wanderwheel Follower')
   if (
     follower &&
-    !['list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions'].includes(action)
+    !['list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions', 'inviteRedeem'].includes(action)
   )
     fail(403, 'VIEWER_ONLY')
   req.context.wanderwheel = true
@@ -159,7 +164,7 @@ async function handle(req: PayloadRequest, action: string) {
   const input = ['POST', 'PATCH', 'PUT'].includes(req.method!) ? await req.json?.() : undefined
   const db = (payload.db as MongooseAdapter).collections
   async function conditional(
-    collection: 'trips' | 'stops' | 'trip-shares',
+    collection: 'trips' | 'stops' | 'rides' | 'trip-shares',
     key: string,
     revision: number,
     fields: Record<string, unknown>,
@@ -178,6 +183,16 @@ async function handle(req: PayloadRequest, action: string) {
     return Number(match[1])
   }
   const visible: Where = { or: [{ creator: { equals: uid } }, { 'members.user': { equals: uid } }] }
+  const inviteSecret = process.env.PAYLOAD_SECRET
+  const signInvite = (value: string) => createHmac('sha256', inviteSecret || '').update(value).digest('base64url')
+  const verifyInvite = (token: string, tripId: string) => {
+    const [payload, signature] = token.split('.')
+    if (!inviteSecret || !payload || !signature || signInvite(payload) !== signature) return false
+    try {
+      const value = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { trip: string; exp: number }
+      return value.trip === tripId && value.exp > Date.now()
+    } catch { return false }
+  }
   async function summary(t: Trip) {
     const { days, route: _route, ...rest } = s.details.parse(t.body)
     let slug = t.slug
@@ -217,6 +232,16 @@ async function handle(req: PayloadRequest, action: string) {
     })
     if (!d || d._status !== 'published') fail()
     return d
+  }
+  async function validateMedia(mediaIds: string[] | undefined) {
+    if (!mediaIds?.length) return
+    const found = await payload.find({
+      ...opts,
+      collection: 'media',
+      where: { id: { in: mediaIds } },
+      limit: mediaIds.length,
+    })
+    if (found.docs.length !== mediaIds.length) fail(422, 'INVALID_MEDIA')
   }
   async function nearby(
     center: [number, number],
@@ -434,6 +459,33 @@ async function handle(req: PayloadRequest, action: string) {
     return json(await summary(createdTrip), 201)
   }
   const trip = objectId.parse(p.trip)
+  if (action === 'inviteRedeem') {
+    const token = z.string().min(1).max(2048).parse((input as { token?: unknown })?.token)
+    if (!verifyInvite(token, trip)) fail(403, 'INVITE_INVALID')
+    const target = await payload.findByID({ ...opts, collection: 'trips', id: trip, overrideAccess: true, disableErrors: true })
+    if (!target) fail()
+    const members = (target.members ?? []).map((m) => ({ user: id(m.user), role: m.role }))
+    if (!members.some((m) => m.user === uid)) {
+      members.push({ user: uid, role: 'viewer' })
+      // The signed token already binds this operation to the trip. Avoid an additional
+      // creator predicate here: Mongo may represent the relationship as an ObjectId.
+      try {
+        await conditional('trips', trip, target.revision, { members })
+      } catch (error) {
+        // Parallel page initialization may redeem the same link twice. Treat the
+        // losing compare-and-set as success if the winning request added this user.
+        const latest = await payload.findByID({
+          ...opts,
+          collection: 'trips',
+          id: trip,
+          overrideAccess: true,
+          disableErrors: true,
+        })
+        if (!latest?.members?.some((member) => id(member.user) === uid)) throw error
+      }
+    }
+    return json({ ok: true })
+  }
   const t = (
     await payload.find({
       ...opts,
@@ -452,6 +504,128 @@ async function handle(req: PayloadRequest, action: string) {
     return overlay
       ? { ...stop, body: overlay.body, dayId: overlay.body.dayId, revision: overlay.revision }
       : stop
+  }
+  if (['tripDelete', 'dayDelete', 'stopDelete', 'rideDelete'].includes(action)) {
+    if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    const revision = expected()
+    const adapter = payload.db as MongooseAdapter
+    const collection =
+      action === 'stopDelete' ? 'stops' : action === 'rideDelete' ? 'rides' : 'trips'
+    const key = collection === 'trips' ? trip : objectId.parse(p.key)
+    const record =
+      collection === 'trips'
+        ? t
+        : await payload.findByID({
+            ...opts,
+            collection,
+            id: key,
+            disableErrors: true,
+          })
+    if (!record || ('trip' in record && id(record.trip) !== trip)) fail()
+    const overlay =
+      collection === 'stops'
+        ? chat.stops.find((stop) => stop.id === key && stop.baseRevision === record.revision)
+        : undefined
+    if (revision !== (overlay?.revision ?? record.revision)) fail(412, 'REVISION_CONFLICT')
+    let nextBody = data
+    let removedStops: Stop[] = []
+    if (action === 'dayDelete') {
+      if (!data.days.some((day) => day.id === p.day)) fail(404, 'NOT_FOUND')
+      if (data.days.length === 1) fail(409, 'LAST_DAY_REQUIRED')
+      const days = data.days.filter((day) => day.id !== p.day)
+      const { route: _route, ...rest } = data
+      nextBody = s.details.parse({
+        ...rest,
+        days,
+        currentDayId: data.currentDayId === p.day ? days[0].id : data.currentDayId,
+        plannedDistanceM: 0,
+      })
+      const route = await tryFetchDirectionsRoute(
+        [nextBody.originPoint, ...days.map((day) => day.center)],
+        { payload, signal: req.signal },
+      )
+      if (route) nextBody = { ...nextBody, route: route.route, plannedDistanceM: route.distanceM }
+      const { docs } = await payload.find({
+        ...opts,
+        collection: 'stops',
+        where: { trip: { equals: trip } },
+        pagination: false,
+      })
+      removedStops = docs.filter((stop) => effectiveStop(stop).dayId === p.day)
+    }
+    const started = await initTransaction(req)
+    try {
+      const transaction = await req.transactionID
+      const session = transaction == null ? undefined : adapter.sessions[transaction]
+      if (action === 'dayDelete') {
+        const result = await db.trips.updateOne(
+          { _id: trip, creator: uid, revision },
+          {
+            $set: {
+              body: nextBody,
+              planChat: {
+                stops: chat.stops.filter((stop) => !removedStops.some((old) => old.id === stop.id)),
+                versions: [],
+              },
+            },
+            $inc: { revision: 1 },
+          },
+          { session },
+        )
+        if (!result.matchedCount) fail(412, 'REVISION_CONFLICT')
+        // Delete rides first so stop cleanup only unlinks rides that are being kept.
+        for (const children of ['rides', 'stops'] as const) {
+          const result = await payload.delete({
+            collection: children,
+            overrideAccess: true,
+            req,
+            where: {
+              and: [
+                { trip: { equals: trip } },
+                children === 'rides'
+                  ? { dayId: { equals: p.day } }
+                  : { id: { in: removedStops.map((stop) => stop.id) } },
+              ],
+            },
+          })
+          if (result.errors.length) throw new Error('DAY_DELETE_FAILED')
+        }
+      } else {
+        if (collection !== 'trips') {
+          const updated = await db.trips.updateOne(
+            { _id: trip, creator: uid, revision: t.revision },
+            {
+              $set: {
+                planChat: {
+                  stops: chat.stops.filter((stop) => stop.id !== key),
+                  versions: [],
+                },
+              },
+              $inc: { revision: 1 },
+            },
+            { session },
+          )
+          if (!updated.matchedCount) fail(412, 'REVISION_CONFLICT')
+        }
+        // Atomic compare-and-delete: stale clients cannot delete a newer entry.
+        const result = await db[collection].deleteOne(
+          {
+            _id: key,
+            revision: record.revision,
+            ...(collection === 'trips' ? { creator: uid } : { trip }),
+          },
+          { session },
+        )
+        if (!result.deletedCount) fail(412, 'REVISION_CONFLICT')
+        if (collection === 'trips') await deleteTripChildren(trip, req)
+        else if (collection === 'stops') await unlinkStopRides(key, req)
+      }
+      if (started) await commitTransaction(req)
+    } catch (error) {
+      if (started) await killTransaction(req)
+      throw error
+    }
+    return new Response(null, { status: 204 })
   }
   const versionList = () => chat.versions.map(({ snapshot: _snapshot, ...version }) => version)
   if (action === 'planVersions') return json({ revision: t.revision, versions: versionList() })
@@ -618,17 +792,28 @@ async function handle(req: PayloadRequest, action: string) {
   const people = [id(t.creator), ...(t.members ?? []).map((m) => id(m.user))]
   if (action === 'trip') {
     const { docs } = await payload.find({
-      ...opts, collection: 'stops', where: { trip: { equals: trip } }, pagination: false,
+      ...opts,
+      collection: 'stops',
+      where: { trip: { equals: trip } },
+      pagination: false,
     })
-    const visits = docs.map(effectiveStop).map(stop => serializeStop(stop))
-      .filter(stop => stop.kind === 'stop' && !/^(Gas · |Scenic break · |Explore )/.test(stop.name))
-      .sort((a,b) => (a.scheduledAt ?? a.visitedAt ?? '').localeCompare(b.scheduledAt ?? b.visitedAt ?? ''))
+    const visits = docs
+      .map(effectiveStop)
+      .map((stop) => serializeStop(stop))
+      .filter(
+        (stop) => stop.kind === 'stop' && !/^(Gas · |Scenic break · |Explore )/.test(stop.name),
+      )
+      .sort((a, b) =>
+        (a.scheduledAt ?? a.visitedAt ?? '').localeCompare(b.scheduledAt ?? b.visitedAt ?? ''),
+      )
     return json({
       ...info,
       days: data.days,
-      planningDays: routeDays(data).map((day,index) => {
-        const first = visits.find(stop => stop.dayId === day.id)
-        return first ? { ...day, label: `Day ${index + 1} via ${first.name}` } : day
+      planningDays: routeDays(data).map((day, index) => {
+        const first = visits.find((stop) => stop.dayId === day.id)
+        return first && index > 0
+          ? { ...day, label: `Day ${index + 1} to ${data.days.at(-1)?.city} via ${first.name}` }
+          : day
       }),
       members: [
         { user: people[0], role: 'owner' },
@@ -719,10 +904,33 @@ async function handle(req: PayloadRequest, action: string) {
       }),
     )
   }
+  if (action === 'inviteLink' || action === 'inviteEmail') {
+    if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    if (!inviteSecret) fail(503, 'INVITES_UNAVAILABLE')
+    const encoded = Buffer.from(
+      JSON.stringify({ trip, exp: Date.now() + 14 * 86400000, nonce: randomUUID() }),
+    ).toString('base64url')
+    const token = encoded + '.' + signInvite(encoded)
+    if (action === 'inviteLink') return json({ token, slug: info.slug, tripId: trip })
+    const { email } = z.strictObject({ email: z.string().trim().max(254).email() }).parse(input)
+    const site = getConfiguredPublicSiteURL()
+    if (!site || !info.slug || !process.env.SMTP_HOST || !process.env.SMTP_FROM_ADDRESS)
+      fail(503, 'INVITE_EMAIL_UNAVAILABLE')
+    try {
+      await payload.sendEmail({
+        to: email,
+        ...inviteEmail(site, data.title, info.slug, trip, token),
+      })
+    } catch {
+      fail(502, 'INVITE_EMAIL_FAILED')
+    }
+    return json({ sent: true })
+  }
   if (action === 'edit' || action === 'members') {
     if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
     if (action === 'members') {
-      const members = s.members.parse(input)
+      let members: ReturnType<typeof s.members.parse>
+      members = s.members.parse(input)
       if (new Set([uid, ...members.map((m) => m.user)]).size !== members.length + 1)
         fail(422, 'INVALID_MEMBERS')
       // Internal existence check only, never return user documents.
@@ -801,7 +1009,7 @@ async function handle(req: PayloadRequest, action: string) {
         totalRideDistanceM: saved.reduce((a, r) => a + r.distanceM, 0),
       })
     }
-    const location = timeline.find(p => p.point)?.point ?? day.center
+    const location = timeline.find((p) => p.point)?.point ?? day.center
     const picks = await nearby(location, day.date, day.timeZone, 15, 'all').catch((error) => {
       payloadError(req, error)
       return null
@@ -912,6 +1120,7 @@ async function handle(req: PayloadRequest, action: string) {
   }
   if (action === 'ride') {
     const body = s.ride.parse(input)
+    await validateMedia(body.mediaIds)
     validateDay(body.dayId, body.startedAt)
     const key = request(body.clientId, body)
     const result = await once('rides', key, async () => {
@@ -942,10 +1151,28 @@ async function handle(req: PayloadRequest, action: string) {
     })
     return json(serializeRide(result), 201)
   }
+  if (action === 'rideEdit') {
+    const rideId = objectId.parse(p.key)
+    const old = await payload.findByID({
+      ...opts,
+      collection: 'rides',
+      id: rideId,
+      disableErrors: true,
+    })
+    if (!old || id(old.trip) !== trip) fail()
+    const patch = s.ridePatch.parse(input)
+    await validateMedia(patch.mediaIds)
+    const body = { ...(old.body as Record<string, unknown>), ...patch }
+    const entry = s.ride.parse(body)
+    await conditional('rides', rideId, expected(), { body: entry }, { trip })
+    const saved = await payload.findByID({ ...opts, collection: 'rides', id: rideId })
+    return json(serializeRide(saved))
+  }
   if (action === 'stopEdit') {
     const old = await existing(objectId.parse(p.key))
     const body = { ...(old.body as object), ...s.stopPatch.parse(input) }
     const entry = s.savedStop.parse(body)
+    await validateMedia(entry.mediaIds)
     validateDay(entry.dayId, entry.scheduledAt, entry.visitedAt)
     if (entry.dayId !== old.dayId && entry.kind === 'trail') fail(422, 'TRAIL_DAY_FIXED')
     const overlay = chat.stops.find((stop) => stop.id === old.id && stop.revision === old.revision)
@@ -969,6 +1196,7 @@ async function handle(req: PayloadRequest, action: string) {
   }
   const { clientId, ...raw } = s.stopCreate.parse(input)
   const entry = s.stop.parse(raw)
+  await validateMedia(entry.mediaIds)
   validateDay(entry.dayId, entry.scheduledAt, entry.visitedAt)
   const key = request(clientId, entry)
   return json(
@@ -1011,16 +1239,24 @@ const routes: [Endpoint['method'], string, string][] = [
   ['post', '/trips', 'create'],
   ['get', base, 'trip'],
   ['patch', base, 'edit'],
+  ['delete', base, 'tripDelete'],
   ['put', base + '/members', 'members'],
+  ['post', base + '/invite-link', 'inviteLink'],
+  ['post', base + '/invite-email', 'inviteEmail'],
+  ['post', '/trips/:trip/invite-redeem', 'inviteRedeem'],
   ['get', base + '/route', 'route'],
   ['get', base + '/plan/versions', 'planVersions'],
   ['post', base + '/plan/chat', 'planChat'],
   ['post', base + '/plan/rollback', 'planRollback'],
   ['get', base + '/days/:day', 'day'],
+  ['delete', base + '/days/:day', 'dayDelete'],
   ['get', base + '/logbook', 'log'],
   ['post', base + '/rides', 'ride'],
+  ['patch', base + '/rides/:key', 'rideEdit'],
+  ['delete', base + '/rides/:key', 'rideDelete'],
   ['post', base + '/stops', 'stop'],
   ['patch', base + '/stops/:key', 'stopEdit'],
+  ['delete', base + '/stops/:key', 'stopDelete'],
   ['get', base + '/suggest-stops', 'suggestStops'],
   ['post', base + '/days/:day/suggest-trails', 'suggestTrails'],
   ['get', base + '/days/:day/briefing', 'briefing'],

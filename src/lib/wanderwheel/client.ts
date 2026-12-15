@@ -27,7 +27,7 @@ type Card = {
   startsAt?: string | null
 }
 type Page<T> = { docs: T[]; page: number; limit: number; totalDocs: number; hasNextPage: boolean }
-type Ride = Infer<typeof S.ride> & { id: string; kind: 'ride' }
+type Ride = Infer<typeof S.ride> & { id: string; revision: number; kind: 'ride' }
 export class MobileError extends Error {
   constructor(
     public status: number,
@@ -59,8 +59,22 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
     if (!res.ok) throw new MobileError(res.status, data?.error?.code ?? 'REQUEST_FAILED')
     return data
   }
+  async function uploadMedia(file: Blob, filename = 'journal-upload') {
+    const form = new FormData()
+    form.append('file', file, filename)
+    const res = await fetch(origin.replace(/\/$/, '') + '/api/media', {
+      method: 'POST',
+      credentials: token ? 'omit' : 'same-origin',
+      headers: token ? { Authorization: 'JWT ' + (await token()) } : undefined,
+      body: form,
+    })
+    const data = await res.json()
+    if (!res.ok) throw new MobileError(res.status, data?.errors?.[0]?.message ?? 'UPLOAD_FAILED')
+    return data.doc as { id: string; url?: string; filename?: string; mimeType?: string }
+  }
   const segment = encodeURIComponent
   return {
+    uploadMedia,
     config: () => request<{ apiVersion: string; capabilities: Record<string, boolean> }>('/config'),
     geocode: (query: string, signal?: AbortSignal) =>
       request<{ results: S.PlaceMatch[] }>(
@@ -101,6 +115,8 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
         editorialSummary?: string
       }>('/places/' + segment(placeId), 'GET', undefined, undefined, signal),
     trips: (page = 1) => request<Page<Summary> & { followerId?: string }>('/trips?page=' + page),
+    redeemInvite: (tripId: string, token: string) =>
+      request<{ ok: true }>('/trips/' + segment(tripId) + '/invite-redeem', 'POST', { token }),
     create: (body: Infer<typeof S.tripCreate>) => request<Summary>('/trips', 'POST', body),
     nearby: (lng: number, lat: number, date: string, timeZone: string, kind = 'all', page = 1) =>
       request<Page<Card>>(
@@ -127,7 +143,11 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
       return {
         read: () =>
           request<
-            Summary & Pick<Trip, 'days'> & { planningDays?: Array<Trip['days'][number] & { label?: string }>; members: { user: string; role: Summary['myRole'] }[] }
+            Summary &
+              Pick<Trip, 'days'> & {
+                planningDays?: Array<Trip['days'][number] & { label?: string }>
+                members: { user: string; role: Summary['myRole'] }[]
+              }
           >(path),
         route: () =>
           request<Summary & { waypoints: [number, number][]; route: Trip['route'] | null }>(
@@ -135,6 +155,13 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
           ),
         edit: (body: Infer<typeof S.tripPatch>, rev: number) =>
           request<Summary>(path, 'PATCH', body, rev),
+        delete: (rev: number) => request<void>(path, 'DELETE', undefined, rev),
+        deleteDay: (key: string, rev: number) =>
+          request<void>(path + '/days/' + segment(key), 'DELETE', undefined, rev),
+        deleteStop: (key: string, rev: number) =>
+          request<void>(path + '/stops/' + segment(key), 'DELETE', undefined, rev),
+        deleteRide: (key: string, rev: number) =>
+          request<void>(path + '/rides/' + segment(key), 'DELETE', undefined, rev),
         planVersions: () =>
           request<{ revision: number; versions: PlanVersion[] }>(path + '/plan/versions'),
         chat: (message: string, revision: number) =>
@@ -153,6 +180,9 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
           ),
         members: (body: Infer<typeof S.members>, rev: number) =>
           request<Summary>(path + '/members', 'PUT', body, rev),
+        inviteLink: () => request<{ token: string; slug?: string | null; tripId: string }>(path + '/invite-link', 'POST', {}),
+        sendInvite: (email: string) =>
+          request<{ sent: true }>(path + '/invite-email', 'POST', { email }),
         day: (key: string) =>
           request<{
             trip: Summary
@@ -165,6 +195,8 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
         editStop: (key: string, body: Infer<typeof S.stopPatch>, rev: number) =>
           request<Entry>(path + '/stops/' + segment(key), 'PATCH', body, rev),
         ride: (body: Infer<typeof S.ride>) => request<Ride>(path + '/rides', 'POST', body),
+        editRide: (key: string, body: Infer<typeof S.ridePatch>, rev: number) =>
+          request<Ride>(path + '/rides/' + segment(key), 'PATCH', body, rev),
         logbook: (page = 1) =>
           request<Page<Ride | Entry> & { rideCount: number; totalRideDistanceM: number }>(
             path + '/logbook?page=' + page,
@@ -252,7 +284,7 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
             trails: Array<{
               id: string
               name: string
-              difficulty: string
+              difficulty?: string
               distanceM?: number
               gainM?: number
               surface?: string

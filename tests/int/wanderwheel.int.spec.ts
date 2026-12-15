@@ -369,16 +369,28 @@ it.skipIf(!usesTestDatabase)(
       201,
     )
     const futureId = futureTrip.doc.id
-    for (const kind of ['trails-v2', 'utilities-v2', 'lodging-v2'])
+    for (const kind of ['trails-v2', 'utilities-v3', 'lodging-v2'])
       await setCached(payload, 'osm:' + kind + ':-85.00,42.00:r25', 'osm', true, 600)
     const routine = 'wanderwheel/run-discovery'
     const publish = routine + '?publish=' + futureId
     await call(publish, 'POST', {}, owner.token, 403)
+    const summaryURL = routine + '?summary=1'
+    await call(summaryURL, 'POST', {}, owner.token, 403)
+    const baseline = await call(summaryURL, 'POST', {})
+    const prepared = await call(routine + '?start=1&prepare=1', 'POST', {})
+    expect(prepared.tripIds).toContain(futureId)
+    expect(prepared.jobIds.length).toBeGreaterThan(0)
+    expect(await call(publish + '&seed=1', 'POST', {})).toEqual({ added: 2, updated: 0 })
+    for (const jobId of prepared.jobIds) await call(routine + '?job=' + jobId, 'POST', {})
+    const afterRun = await call(summaryURL, 'POST', {})
+    expect(Object.keys(afterRun.revisions)).toHaveLength(Object.keys(baseline.revisions).length + 2)
+    expect(afterRun.counts.openRides).toBe(baseline.counts.openRides + 1)
+    expect(afterRun.queue.processing).toBe(0)
     let job = await call(routine + '?start=1', 'POST', {})
     expect(job.tripIds).toContain(futureId)
     for (let i = 0; i < 20 && job.status === 'success'; i++) job = await call(routine, 'POST', {})
     expect(job.status).toBe('done')
-    expect(await call(publish, 'POST', {})).toEqual({ added: 2, updated: 0 })
+    expect(await call(publish, 'POST', {})).toEqual({ added: 0, updated: 0 })
     const timeline = () =>
       call('mobile/v1/trips/' + futureId + '/days/' + day.id, 'GET', undefined, owner.token)
     const initial = await timeline()
@@ -407,8 +419,11 @@ it.skipIf(!usesTestDatabase)(
         },
       })
     }
-    await payload.jobs.queue({task:'enrichWanderwheelTrip',input:{tripId:futureId,publishPlan:true}})
-    expect((await call(routine,'POST',{})).status).toBe('success')
+    await payload.jobs.queue({
+      task: 'enrichWanderwheelTrip',
+      input: { tripId: futureId, publishPlan: true },
+    })
+    expect((await call(routine, 'POST', {})).status).toBe('success')
     expect((await timeline()).timeline[1].name).toBe('Nearby trail')
     expect(await call(publish, 'POST', {})).toEqual({ added: 0, updated: 0 })
     expect((await timeline()).timeline).toMatchObject([

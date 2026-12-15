@@ -46,7 +46,7 @@ export async function runUtilitiesIngestion(
   const timeZone = zone.safeParse(input.timeZone).success ? input.timeZone! : 'UTC'
 
   // One Overpass pass per ~1 km grid cell per month; van-life utilities change slowly.
-  const cacheKey = `osm:utilities-v2:${center[0].toFixed(2)},${center[1].toFixed(2)}:r${radiusKm}`
+  const cacheKey = `osm:utilities-v3:${center[0].toFixed(2)},${center[1].toFixed(2)}:r${radiusKm}`
   const cached = await getCached<boolean>(payload, cacheKey)
   if (cached) {
     return { ingestedCount: 0, foundCount: 0 }
@@ -55,6 +55,7 @@ export async function runUtilitiesIngestion(
   const around = `(around:${radiusM},${center[1]},${center[0]})`
   const query = [
     '[out:json][timeout:25];',
+    `nwr["tourism"~"^(viewpoint|attraction)$"]["name"]${around};out center 6;`,
     `nwr["amenity"="fuel"]["access"!~"^(private|no)$"]${around};out center 12;`,
     '(',
     `nwr["highway"="rest_area"]${around};`,
@@ -82,7 +83,11 @@ export async function runUtilitiesIngestion(
     const tags = el.tags || {}
     const utilityTags = utilityTagsFor(tags)
     const gas = tags.amenity === 'fuel'
-    if (!gas && !utilityTags.length) continue
+    const scenic =
+      ['viewpoint', 'attraction'].includes(tags.tourism) &&
+      tags.name &&
+      !['private', 'no'].includes(tags.access)
+    if (!gas && !scenic && !utilityTags.length) continue
 
     // Nodes carry coordinates directly; ways/relations expose an Overpass `center`.
     const lat = el.type === 'node' ? el.lat : el.center?.lat
@@ -113,10 +118,12 @@ export async function runUtilitiesIngestion(
       collection: 'discoveries',
       data: {
         title: (gas ? 'Gas · ' + name : name).slice(0, 100),
-        kind: gas ? 'stop' : 'utility',
-        summary: gas
-          ? 'Gas station (OpenStreetMap).'
-          : `${utilityTags.map((tag) => TAG_LABELS[tag]).join(', ')} for van-life and overland travel (OpenStreetMap).`,
+        kind: gas || scenic ? 'stop' : 'utility',
+        summary: scenic
+          ? 'Scenic stop (OpenStreetMap).'
+          : gas
+            ? 'Gas station (OpenStreetMap).'
+            : `${utilityTags.map((tag) => TAG_LABELS[tag]).join(', ')} for van-life and overland travel (OpenStreetMap).`,
         point: utilityPoint,
         timeZone,
         utilityTags,

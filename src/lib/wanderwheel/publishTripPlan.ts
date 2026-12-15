@@ -8,7 +8,7 @@ import { planDay } from './dayPlan'
 import { haversineM } from './fuel'
 import { readPlanState } from './planChat'
 import { hasPlacesApiKey, searchPlacesNearby } from './places'
-import { refineDayCenters, routeDays } from './routeDays'
+import { refineDayCenters, routeDays, type RefinedDay } from './routeDays'
 import { details, savedStop } from './schema'
 import { suggestStops, type StopSuggestion } from './suggestStops'
 
@@ -27,7 +27,7 @@ export async function publishTripPlan(
   req: PayloadRequest,
   trip: Trip,
   days: Days,
-  mode: 'create' | 'refresh',
+  mode: 'create' | 'refresh' | 'seed',
 ) {
   const { payload } = req
   const owner = typeof trip.creator === 'string' ? trip.creator : trip.creator.id
@@ -50,16 +50,22 @@ export async function publishTripPlan(
   const selected = new Set(days.map((day) => day.id))
   // Snap sampled midpoints to nearby attractions so discovery clusters around
   // places worth visiting; unchanged days keep identity for the move checks.
-  const plannedDays = await refineDayCenters(routeDays(body), body.days, payload, req.signal)
+  const originals = body.days.filter((day) => selected.has(day.id))
+  const sampled = routeDays(body).filter((day) => selected.has(day.id))
+  const deadline = AbortSignal.timeout(12000)
+  const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline
+  const plannedDays: RefinedDay[] =
+    mode === 'seed' ? sampled : await refineDayCenters(sampled, originals, payload, signal)
   for (const [index, day] of plannedDays.entries()) {
     if (!selected.has(day.id)) continue
-    const originalDay = body.days[index]
+    const originalDay = originals[index]
     const moved = day !== originalDay
     // Keep destination listings from filling short segments on a multi-day drive.
     const radius = moved
       ? Math.min(25000, haversineM(day.center, originalDay.center) * 0.75)
       : 25000
     const reserved: Entry[] = []
+    let flexibleStay: Entry | undefined
     const replaceable = new Map<string, (typeof stops)[number]>()
     for (const { stop, entry, overlay } of existing) {
       if (entry.dayId !== day.id) continue
@@ -79,6 +85,11 @@ export async function publishTripPlan(
         entry.point &&
         haversineM(day.center, entry.point) > radius &&
         haversineM(originalDay.center, entry.point) <= 25000
+      const movableStay =
+        entry.kind === 'camp' &&
+        !entry.note &&
+        entry.scheduledAt === instant(day.date, '18:00', day.timeZone) &&
+        !offRoute
       if (
         mode === 'refresh' &&
         (entry.kind === 'stop' || entry.kind === 'camp' || entry.kind === 'trail') &&
@@ -92,11 +103,15 @@ export async function publishTripPlan(
             entry.scheduledAt === instant(day.date, '13:00', day.timeZone))) &&
         stop.requestKey === key.requestKey &&
         !entry.visitedAt &&
-        (generic || offRoute || (entry.kind === 'trail' && !/[a-z]{3}/i.test(entry.name))) &&
+        (generic ||
+          movableStay ||
+          offRoute ||
+          (entry.kind === 'trail' && !/[a-z]{3}/i.test(entry.name))) &&
         (!entry.note ||
           entry.note === 'Open ride time. Choose a local route before setting out.') &&
         !rides.some((r) => r.dayId === day.id && entry.kind === 'trail')
       ) {
+        if (movableStay) flexibleStay = entry
         replaceable.set(key.requestKey, stop)
       } else reserved.push(entry)
     }
@@ -127,6 +142,7 @@ export async function publishTripPlan(
       )
     const location = day.center.join(',')
     if (
+      mode !== 'seed' &&
       !day.viaName &&
       !reserved.some((p) => p.kind === 'stop' && !p.name.startsWith('Gas · ')) &&
       !listings.some((p) => p.kind === 'stop' && !p.title.startsWith('Gas · ')) &&
@@ -139,7 +155,7 @@ export async function publishTripPlan(
         dayId: day.id,
         payload,
         limit: 4,
-        signal: req.signal,
+        signal,
       }).catch(() => null)
       alternatives.set(
         location,
@@ -150,6 +166,7 @@ export async function publishTripPlan(
     if (hasPlacesApiKey() && mode === 'refresh') {
       for (const kind of ['camp', 'gas'] as const) {
         if (
+          (kind === 'camp' && flexibleStay) ||
           listings.some((p) =>
             kind === 'camp' ? p.kind === 'camp' : p.title.startsWith('Gas · '),
           ) ||
@@ -163,7 +180,7 @@ export async function publishTripPlan(
             kind === 'camp' ? ['campground', 'rv_park', 'hotel', 'motel'] : ['gas_station'],
           maxResultCount: 4,
           payload,
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
         }).catch(() => [])
         for (const place of places)
           options.push({
@@ -174,7 +191,7 @@ export async function publishTripPlan(
           })
       }
     }
-    for (const entry of planDay(day, listings, used, options, reserved)) {
+    for (const entry of planDay(day, listings, used, options, reserved, flexibleStay)) {
       const key = slotKey(owner, trip.id, day.id, entry)
       const prior = replaceable.get(key.requestKey)
       if (prior) {

@@ -441,6 +441,44 @@ h2,
   background: var(--field);
   border-radius: 9px;
 }
+.journal-upload-field { display: grid; gap: 7px; }
+.journal-upload-label { font-size: 14px; font-weight: 700; }
+.journal-upload-drop {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px 14px;
+  border: 2px dashed var(--rule);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--field) 70%, transparent);
+  text-align: center;
+  font-size: 13px;
+  transition: border-color .15s, background .15s;
+}
+.journal-upload-drop.is-dragging { border-color: var(--rust); background: var(--hover); }
+.journal-upload-drop small { color: var(--dim); font-size: 11px; }
+.journal-upload-drop input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.journal-upload-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.journal-upload-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.journal-upload-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.journal-upload-list button { display: grid; place-items: center; border: 0; background: transparent; color: var(--rust); cursor: pointer; }
 .sheet a,
 [role='alert'] {
   color: var(--rust);
@@ -1189,4 +1227,131 @@ body:has(.plan-chat) .journal {
 .plan-chat button.bg-primary:hover {
   background: hsl(var(--primary) / 90%);
   color: hsl(var(--primary-foreground));
+}
+
+.trip-calendar {
+  border-top: 1px solid var(--rule);
+  padding: 26px 0 44px;
+}
+.calendar-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.calendar-heading small,
+.trip-calendar th {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.calendar-heading small,
+.calendar-heading strong {
+  color: var(--rust);
+}
+.calendar-heading h2 {
+  margin-top: 5px;
+  font-size: 34px;
+}
+.calendar-heading p {
+  text-align: right;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.trip-calendar table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--dim);
+}
+.trip-calendar th {
+  padding: 10px 0;
+  background: var(--hover);
+}
+.trip-calendar td {
+  height: 76px;
+  padding: 8px;
+  vertical-align: top;
+  border-top: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+.trip-calendar td + td {
+  border-left: 1px solid var(--rule);
+}
+.trip-calendar .trip-date {
+  background: var(--hero);
+  color: inherit;
+  font-weight: 750;
+}
+.trip-calendar time {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.trip-calendar time[aria-current] {
+  background: var(--selected);
+  color: white;
+}
+.trip-date span {
+  display: block;
+  margin: 4px 6px 0;
+  color: var(--rust);
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.trip-date .trip-calendar-day small {
+  display: block;
+  margin: 3px 0 0 6px;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trip-calendar-day {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.trip-calendar-day:focus-visible { outline: 2px solid var(--rust); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .calendar-heading {
+    display: block;
+  }
+  .calendar-heading p {
+    margin-top: 8px;
+    text-align: left;
+  }
+  .trip-calendar td {
+    height: 48px;
+    padding: 8px 0;
+  }
+  .trip-calendar time {
+    margin: auto;
+  }
+  .trip-date span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .trip-date .trip-calendar-day small { display: block; margin: 2px 0 0; font-size: 8px; }
 }

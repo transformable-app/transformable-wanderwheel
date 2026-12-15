@@ -27,13 +27,16 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/compone
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { wanderwheel, MobileError } from '@/lib/wanderwheel/client'
+import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { Logo, Poster } from './Artwork'
 import { landscape } from './scene'
 import { bucketForWeatherCode, type WeatherBucket } from '@/lib/wanderwheel/weatherCodes'
 import { cities } from './cities'
 import { PlanChat } from './PlanChat'
+import { TripCalendar } from './TripCalendar'
 import { JournalMap } from './Map'
 import { PlaceLookup, type PlaceValue } from './PlaceLookup'
+import { MediaUploadField } from './MediaUploadField'
 import demo from '../../../docs/wanderwheel-day.example.json'
 import { instant } from '@/lib/wanderwheel/localTime'
 const api = wanderwheel('')
@@ -65,6 +68,7 @@ type Item = {
   status?: string
   revision?: number
   discoveryId?: string | null
+  mediaIds?: string[]
 }
 const sampleDays = cities.map(([city, region, tz, lng, lat], i) => ({
   id: i === 1 ? demo.day.id : 'day-' + (i + 1),
@@ -175,11 +179,14 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     [nearby, setNearby] = useState(suggestions)
   const [panel, show] = useState(''),
     [item, pick] = useState<Item>(),
+    [uploadFiles, setUploadFiles] = useState<File[]>([]),
+    [detailFiles, setDetailFiles] = useState<File[]>([]),
     [filter, setFilter] = useState('All'),
     [error, report] = useState(''),
     [busy, setBusy] = useState(false),
     [signed, sign] = useState(false)
   const [followerId, setFollowerId] = useState<string>()
+  const [inviteStatus, setInviteStatus] = useState('')
   const [trips, list] = useState<{ id: string; title: string; slug?: string | null }[]>([])
   const invite = useRef('')
   const creation = useRef<{ fingerprint: string; clientId: string } | null>(null)
@@ -213,7 +220,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     seq = useRef(0)
   const guest = trip.id === sample.id,
     planningDays = trip.planningDays ?? trip.days,
-    day = planningDays[index],
+    day = planningDays[Math.min(index, planningDays.length - 1)],
     zone = day.timeZone
   const privatePage = Boolean(tripSlug && guest)
   const [preview, setPreview] = useState<{
@@ -239,6 +246,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     return () => controller.abort()
   }, [privatePage, checkingTrip, tripSlug])
   const canEdit = !followerId && trip.myRole !== 'viewer'
+  const canDelete = !guest && !followerId && trip.myRole === 'owner'
   const searchPlaces = useCallback(async (query: string, signal: AbortSignal) => {
     try {
       return (await api.geocode(query, signal)).results
@@ -265,7 +273,10 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     setPlannedRoute(undefined)
     setRouting(false)
     milesManualRef.current = false
+    setUploadFiles([])
+    setDetailFiles([])
     pick(p)
+    setInviteStatus('')
     show(name)
   }, [])
   useEffect(() => {
@@ -332,6 +343,16 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   }, [])
   const load = useCallback(
     async (id?: string) => {
+      const query = new URLSearchParams(window.location.search)
+      const inviteToken = query.get('invite')
+      const invitedTripId = query.get('trip')
+      if (inviteToken && invitedTripId) {
+        await api.redeemInvite(invitedTripId, inviteToken)
+        query.delete('invite')
+        query.delete('trip')
+        const suffix = query.toString()
+        window.history.replaceState(null, '', window.location.pathname + (suffix ? '?' + suffix : ''))
+      }
       const { docs, followerId } = await pages(api.trips)
       setFollowerId(followerId)
       list(docs)
@@ -411,27 +432,33 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     }
     const client = api.trip(trip.id)
     void run(async () => {
-      const [result, logs, items, map] = await Promise.all([
+      const [result, timelines, logs, items, map] = await Promise.all([
         client.day(day.id),
+        Promise.all(planningDays.map((plannedDay) => client.day(plannedDay.id))),
         pages(client.logbook),
         pages((page) => api.nearby(...day.center, day.date, zone, 'all', page)).catch(() => null),
         client.route().catch(() => null),
       ])
       if (seq.current !== n) return
       save([
-        ...result.timeline,
+        ...timelines.flatMap((timeline) => timeline.timeline),
         ...logs.docs.filter((d) => d.kind === 'ride' || d.dayId !== day.id),
       ])
       setNearby(items?.docs ?? result.nearby)
       path(map?.route?.coordinates)
       total(logs.rideCount + ' rides · ' + miles(logs.totalRideDistanceM) + ' mi')
     })
-  }, [trip.id, index, version, day, guest, zone, run])
+  }, [trip.id, index, version, day, planningDays, guest, zone, run])
   const schedule = entries
     .filter((p) => p.dayId === day.id && p.kind !== 'ride')
     .sort((a, b) => at(a).localeCompare(at(b)))
-  const firstVisit = schedule.find(p => p.kind === 'stop' && !/^(Gas · |Scenic break · |Explore )/.test(p.name))
-  const dayLabel = !guest && firstVisit ? `Day ${index + 1} via ${firstVisit.name}` : trip.planningDays?.[index]?.label
+  const firstVisit = schedule.find(
+    (p) => p.kind === 'stop' && !/^(Gas · |Scenic break · |Explore )/.test(p.name),
+  )
+  const dayLabel =
+    !guest && firstVisit
+      ? `Day ${index + 1} via ${firstVisit.name}`
+      : trip.planningDays?.[index]?.label
   const logged = entries
     .filter((p) => p.kind === 'ride' || (p.status === 'logged' && p.kind !== 'trail'))
     .sort((a, b) => at(b).localeCompare(at(a)))
@@ -546,7 +573,9 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                     ? 'Event' + (!scheduled && at(p) ? ' · ' + clock(at(p), z) : '')
                     : p.kind === 'camp'
                       ? 'Overnight stay'
-                      : p.name.startsWith('Gas · ') ? 'Fuel' : 'Stop'}
+                      : p.name.startsWith('Gas · ')
+                        ? 'Fuel'
+                        : 'Stop'}
           </small>
         </span>
         {p.status === 'logged' ? <CheckCircle2 className="done" /> : <ChevronRight />}
@@ -578,9 +607,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const timeline = (
     <section>
       <div className="between">
-        <h2>
-          {dayLabel ?? [day.city, day.region].filter(Boolean).join(', ')}
-        </h2>
+        <h2>{dayLabel ?? [day.city, day.region].filter(Boolean).join(', ')}</h2>
         {canEdit && (
           <Button variant="ghost" onClick={() => open('Add stop')}>
             <Plus />
@@ -588,6 +615,16 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
           </Button>
         )}
       </div>
+      {canDelete && (
+        <Button
+          variant="ghost"
+          disabled={busy || planningDays.length === 1}
+          title={planningDays.length === 1 ? 'Delete the trip to remove its last day.' : undefined}
+          onClick={() => open('Delete day')}
+        >
+          Delete day
+        </Button>
+      )}
       {schedule.map((p) => row(p, true))}
       {!schedule.length && <p>{busy ? 'Loading…' : 'No stops planned for this day.'}</p>}
       {actions}
@@ -791,6 +828,17 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     }
     const client = api.trip(trip.id)
     const discoveryId = item?.discoveryId || (!existing ? item?.id : undefined)
+    const files = uploadFiles.filter((file) => file.size > 0)
+    if ((item?.mediaIds?.length ?? 0) + files.length > 20)
+      throw Error('An entry can have up to 20 photos.')
+    const mediaIds = guest
+      ? []
+      : [
+          ...(item?.mediaIds ?? []),
+          ...(await Promise.all(
+            files.map(async (file) => (await api.uploadMedia(file, file.name)).id),
+          )),
+        ]
     if (panel === 'Log ride') {
       const body = {
         ...base,
@@ -800,6 +848,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
         source: review ? ('timer' as const) : ('manual' as const),
         stopId: existing ? item?.id : undefined,
         discoveryId,
+        ...(mediaIds.length ? { mediaIds } : {}),
       }
       if (guest)
         persist([
@@ -810,8 +859,13 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     } else {
       const patch =
         panel === 'Log stop'
-          ? { visitedAt: when, note: base.note }
-          : { scheduledAt: when, note: base.note, dayId: target.id }
+          ? { visitedAt: when, note: base.note, ...(mediaIds.length ? { mediaIds } : {}) }
+          : {
+              scheduledAt: when,
+              note: base.note,
+              dayId: target.id,
+              ...(mediaIds.length ? { mediaIds } : {}),
+            }
       if (guest) {
         const entry = {
           ...base,
@@ -821,6 +875,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
           dayId: target.id,
           kind: item?.kind || 'stop',
           point: stopPoint,
+          mediaIds,
           revision: 1,
           status: panel === 'Log stop' ? 'logged' : 'planned',
         }
@@ -833,6 +888,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
           kind: (item?.kind || 'stop') as 'event' | 'trail' | 'stop' | 'camp',
           discoveryId,
           point: stopPoint,
+          mediaIds: mediaIds.length ? mediaIds : undefined,
         })
     }
     setFocused(undefined)
@@ -907,6 +963,11 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
             <UserRound />
             {signed ? 'My trips' : 'Sign in'}
           </Button>
+          {signed && !guest && trip.myRole === 'owner' && (
+            <Button variant="outline" onClick={() => open('Trip access')}>
+              Trip access
+            </Button>
+          )}
         </div>
       </header>
       <main className="journal">
@@ -951,13 +1012,10 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                     <div>
                       <h2>Follow this trip</h2>
                       {followerId ? (
-                        <>
-                          <p>
-                            Send your follower ID to the trip owner. Once they add you, refresh to
-                            see the itinerary and logbook.
-                          </p>
-                          <code>{followerId}</code>
-                        </>
+                        <p>
+                          Ask the trip owner for a personal invite link. Open it while signed in to
+                          get access to the itinerary and logbook.
+                        </p>
                       ) : (
                         <p>Ask the trip owner to add you as a viewer.</p>
                       )}
@@ -971,8 +1029,8 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                     <div>
                       <h2>Follow this trip for free</h2>
                       <p>
-                        Create an account and share your follower ID with the owner to see the
-                        dates, itinerary and logbook.
+                        Ask the trip owner to send you a personal invite link. Open it after
+                        creating an account to see the dates, itinerary and logbook.
                       </p>
                     </div>
                     <div>
@@ -1065,7 +1123,9 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                   route={route}
                 />
                 <div className="between">
-                  <h2>{day.city === trip.days[index].city ? 'Around ' + day.city : 'Along the route'}</h2>
+                  <h2>
+                    {day.city === trip.days[index].city ? 'Around ' + day.city : 'Along the route'}
+                  </h2>
                   <Button variant="ghost" onClick={() => open('Explore')}>
                     Explore <ChevronRight />
                   </Button>
@@ -1074,6 +1134,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                 {!nearby.length && <p>No listings nearby.</p>}
               </section>
             </div>
+            <TripCalendar days={planningDays} index={index} items={entries} visit={visit} />
           </>
         )}
       </main>
@@ -1083,10 +1144,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
             <section className="account-offer">
               <div>
                 <h2>Follow a trip for free</h2>
-                <p>
-                  Create an account and share your follower ID with the trip owner to see their
-                  itinerary and logbook.
-                </p>
+                <p>Create an account and ask the trip owner to send you a personal invite link.</p>
                 {freeSignup}
               </div>
               <div className="paid-offer">
@@ -1127,7 +1185,8 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
               )
             ) : (
               <>
-                {guest ? 'Sample trip · Changes stay in this browser' : trip.title} · {dayLabel ?? day.city}
+                {guest ? 'Sample trip · Changes stay in this browser' : trip.title} ·{' '}
+                {dayLabel ?? day.city}
               </>
             )}
           </DialogDescription>
@@ -1171,6 +1230,49 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
               </div>
             </>
           )}
+          {['Delete trip', 'Delete day', 'Delete entry'].includes(panel) && canDelete && (
+            <>
+              <p>
+                {panel === 'Delete trip'
+                  ? `Permanently delete “${trip.title}” and all its days, stops, rides, and location shares?`
+                  : panel === 'Delete day'
+                    ? `Permanently delete ${day.city} (${day.date}) and all stops and rides on this day?`
+                    : `Permanently delete “${item?.name}”?${item?.kind === 'ride' ? '' : ' Any linked ride will stay in your logbook.'}`}
+              </p>
+              <p>
+                This cannot be undone.
+                {panel !== 'Delete trip' &&
+                  ' Saved AI plan versions will be reset so deleted records cannot be restored.'}
+              </p>
+              <Button
+                variant="destructive"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const client = api.trip(trip.id)
+                    if (panel === 'Delete trip') {
+                      await client.delete(trip.revision)
+                      window.location.assign('/')
+                      return
+                    }
+                    if (panel === 'Delete day') await client.deleteDay(day.id, trip.revision)
+                    else if (item?.revision !== undefined) {
+                      if (item.kind === 'ride') await client.deleteRide(item.id, item.revision)
+                      else await client.deleteStop(item.id, item.revision)
+                    } else throw Error('Choose a saved entry to delete.')
+                    seq.current++
+                    await load(trip.id)
+                    refresh((value) => value + 1)
+                  })
+                }
+              >
+                {busy ? 'Deleting…' : 'Delete permanently'}
+              </Button>
+              <Button variant="outline" disabled={busy} onClick={() => open('')}>
+                Cancel
+              </Button>
+            </>
+          )}
           {panel === 'Details' && item && (
             <>
               <p>
@@ -1184,6 +1286,53 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                 {item.distanceM ? ' · ' + miles(item.distanceM) + ' mi' : ''}
               </p>
               {item.note && <p>{item.note}</p>}
+              {item.mediaIds?.length ? <p>{item.mediaIds.length} attached photo(s)</p> : null}
+              {canEdit && !guest && item.revision !== undefined && (
+                <>
+                  <MediaUploadField
+                    value={detailFiles}
+                    onChange={setDetailFiles}
+                    disabled={busy}
+                    label="Add photos or videos"
+                  />
+                  {detailFiles.length > 0 && (
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          if ((item.mediaIds?.length ?? 0) + detailFiles.length > 20)
+                            throw Error('An entry can have up to 20 media files.')
+                          const added = await Promise.all(
+                            detailFiles.map(
+                              async (file) => (await api.uploadMedia(file, file.name)).id,
+                            ),
+                          )
+                          const mediaIds = [...new Set([...(item.mediaIds ?? []), ...added])]
+                          const client = api.trip(trip.id)
+                          if (item.kind === 'ride')
+                            await client.editRide(item.id, { mediaIds }, item.revision!)
+                          else await client.editStop(item.id, { mediaIds }, item.revision!)
+                          pick({ ...item, mediaIds, revision: item.revision! + 1 })
+                          setDetailFiles([])
+                          refresh((value) => value + 1)
+                        })
+                      }
+                    >
+                      Upload media
+                    </Button>
+                  )}
+                </>
+              )}
+              {canDelete && item.revision !== undefined && (
+                <Button
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => open('Delete entry', item)}
+                >
+                  Delete {item.kind === 'ride' ? 'ride' : 'stop'}
+                </Button>
+              )}
               {canEdit && item.status !== 'logged' && item.kind !== 'ride' && (
                 <>
                   <Button
@@ -1203,19 +1352,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
           )}
           {panel === 'My trips' && (
             <>
-              {followerId && (
-                <>
-                  <strong>Your follower ID</strong>
-                  <code>{followerId}</code>
-                  <p>
-                    Send this ID to the trip owner. They can add you in My trips. Refresh here to
-                    see newly shared trips.
-                  </p>
-                  <Button variant="outline" disabled={busy} onClick={() => void run(() => load())}>
-                    Refresh shared trips
-                  </Button>
-                </>
-              )}
+              {followerId && <Button variant="outline" disabled={busy} onClick={() => void run(() => load())}>Refresh shared trips</Button>}
               {trips.map((t) =>
                 t.slug ? (
                   <Button key={t.id} variant="outline" asChild>
@@ -1240,42 +1377,11 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
               )}
               {!guest && trip.myRole === 'owner' && (
                 <>
-                  {Array.isArray(trip.members) && (
-                    <>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          const user = String(new FormData(e.currentTarget).get('user')).trim()
-                          void run(() => changeViewer(user))
-                        }}
-                      >
-                        <label>
-                          Follower ID for {trip.title}
-                          <Input
-                            name="user"
-                            required
-                            pattern="[a-f0-9]{24}"
-                            placeholder="Paste a follower ID"
-                          />
-                        </label>
-                        <Button disabled={busy}>Add viewer</Button>
-                      </form>
-                      {trip.members
-                        .filter((m) => m.role === 'viewer')
-                        .map((m) => (
-                          <Button
-                            key={m.user}
-                            disabled={busy}
-                            variant="outline"
-                            onClick={() => void run(() => changeViewer(m.user, true))}
-                          >
-                            Remove {m.user}
-                          </Button>
-                        ))}
-                    </>
-                  )}
                   <Button variant="outline" onClick={() => open('Trip progress')}>
                     Update trip progress
+                  </Button>
+                  <Button variant="destructive" disabled={busy} onClick={() => open('Delete trip')}>
+                    Delete trip
                   </Button>
                 </>
               )}
@@ -1291,6 +1397,64 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
               >
                 Sign out
               </Button>
+            </>
+          )}
+          {panel === 'Trip access' && trip.myRole === 'owner' && (
+            <>
+              <p>Send or copy a fresh link for each guest. It grants viewer access after sign-in and expires in 14 days.</p>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const form = event.currentTarget
+                  const email = String(new FormData(form).get('email')).trim()
+                  setInviteStatus('')
+                  void run(async () => {
+                    try {
+                      await api.trip(trip.id).sendInvite(email)
+                    } catch (error) {
+                      if (error instanceof MobileError) {
+                        if (error.code === 'INVITE_EMAIL_UNAVAILABLE')
+                          throw Error('Email delivery is unavailable. Copy the invite email instead.')
+                        if (error.code === 'INVITE_EMAIL_FAILED')
+                          throw Error('Could not send the invite. Try again or copy the email.')
+                        if (error.status === 400) throw Error('Enter a valid email address.')
+                      }
+                      throw error
+                    }
+                    form.reset()
+                    setInviteStatus('Invite sent to ' + email + '.')
+                  })
+                }}
+              >
+                <label>
+                  Guest email
+                  <Input name="email" type="email" required maxLength={254} disabled={busy} placeholder="guest@example.com" />
+                </label>
+                <Button type="submit" disabled={busy}>Send invite</Button>
+              </form>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setInviteStatus('')
+                  void run(async () => {
+                    const { slug, tripId, token } = await api.trip(trip.id).inviteLink()
+                    if (!slug) throw Error('This trip does not have a share page yet.')
+                    const draft = inviteEmail(window.location.origin, trip.title, slug, tripId, token)
+                    await navigator.clipboard.writeText('Subject: ' + draft.subject + '\n\n' + draft.text)
+                    setInviteStatus('Invite email copied.')
+                  })
+                }}
+              >
+                Copy invite email
+              </Button>
+              {inviteStatus && <p role="status">{inviteStatus}</p>}
+              {trip.members.filter((m) => m.role === 'viewer').map((m) => (
+                <Button key={m.user} disabled={busy} variant="outline" onClick={() => void run(() => changeViewer(m.user, true))}>
+                  Remove viewer
+                </Button>
+              ))}
             </>
           )}
           {(form ||
@@ -1466,8 +1630,8 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                     />
                     <small>
                       Describe overnight stops, must-see places, or travel preferences. Saved with
-                      your trip and used for AI planning when available. Stays are suggestions;
-                      you arrange bookings separately.
+                      your trip and used for AI planning when available. Stays are suggestions; you
+                      arrange bookings separately.
                     </small>
                   </label>
                   {waypoints.map((wp, i) => (
@@ -1521,9 +1685,14 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                       {panel === 'Log ride' ? 'Ride name' : 'Place'}
                       <Input
                         name="name"
-                        defaultValue={item?.name ?? (panel === 'Log ride' && !guest
-                          ? schedule.find(p => p.kind === 'trail' && p.discoveryId && p.status !== 'logged')?.name
-                          : undefined)}
+                        defaultValue={
+                          item?.name ??
+                          (panel === 'Log ride' && !guest
+                            ? schedule.find(
+                                (p) => p.kind === 'trail' && p.discoveryId && p.status !== 'logged',
+                              )?.name
+                            : undefined)
+                        }
                         readOnly={!!item}
                         required
                         maxLength={100}
@@ -1614,6 +1783,9 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                     Notes
                     <Input name="note" defaultValue={item?.note || ''} maxLength={4000} />
                   </label>
+                  {(panel === 'Log stop' || panel === 'Log ride') && !guest && (
+                    <MediaUploadField value={uploadFiles} onChange={setUploadFiles} />
+                  )}
                 </>
               )}
               {panel === 'New trip' && (

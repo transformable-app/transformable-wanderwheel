@@ -76,10 +76,11 @@ async function nearestTrailVertex(
   relId: number,
   center: [number, number],
   radiusM: number,
+  signal: AbortSignal,
 ): Promise<[number, number] | null> {
   const query = `[out:json][timeout:25];rel(${relId})->._t;way(r._t)(around:${radiusM},${center[1]},${center[0]});out geom;`
   try {
-    const elements = await queryOverpass(query)
+    const elements = await queryOverpass(query, signal)
     let best: [number, number] | null = null
     let bestDistance = Infinity
     for (const el of elements) {
@@ -135,6 +136,7 @@ export async function runTrailsIngestion(
 
   let ingestedCount = 0
 
+  const geometryDeadline = AbortSignal.timeout(8000)
   const names = new Set<string>()
   for (const rel of elements) {
     if (names.size >= maxTrails) break
@@ -198,7 +200,9 @@ export async function runTrailsIngestion(
     const prior = existing.docs[0]
     const far = haversineM(center, trailPoint) > 6000
     if (rel.type === 'relation' && far && (!prior || haversineM(center, prior.point) > radiusM)) {
-      const nearest = await nearestTrailVertex(rel.id, center, radiusM)
+      const nearest = geometryDeadline.aborted
+        ? null
+        : await nearestTrailVertex(rel.id, center, radiusM, geometryDeadline)
       if (nearest) {
         trailPoint = nearest
         if (

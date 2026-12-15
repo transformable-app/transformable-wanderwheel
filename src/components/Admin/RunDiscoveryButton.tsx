@@ -13,51 +13,69 @@ export function RunDiscoveryButton() {
 
   async function run() {
     setRunning(true)
-    let completed = 0
-    let failed = 0
-    let added = 0
-    let updated = 0
-    let planFailures = 0
-    let trips: string[] = []
     const endpoint = config.routes.api + '/wanderwheel/run-discovery'
+    async function post(query: string, timeout = 30000) {
+      const response = await fetch(endpoint + query, {
+        method: 'POST',
+        signal: AbortSignal.timeout(timeout),
+      })
+      if (!response.ok) throw new Error('Discovery request failed')
+      return response.json()
+    }
+    let added = 0,
+      failed = 0,
+      completed = 0
     try {
-      for (;;) {
-        setMessage(
-          `Running discovery. Keep this tab open. Completed ${completed}, failed ${failed}.`,
-        )
-        const start = completed + failed === 0 ? '?start=1' : ''
-        const response = await fetch(endpoint + start, {
-          method: 'POST',
-        })
-        if (!response.ok) throw new Error()
-        const { status, tripIds } = await response.json()
-        if (tripIds) trips = tripIds
-        if (status === 'done') break
-        if (status === 'success') completed++
-        else if (status === 'error-reached-max-retries') failed++
-        else throw new Error()
-      }
-      for (const [index, id] of trips.entries()) {
-        setMessage(`Publishing itinerary ${index + 1} of ${trips.length}. Keep this tab open.`)
-        try {
-          const response = await fetch(endpoint + '?publish=' + encodeURIComponent(id), {
-            method: 'POST',
-          })
-          if (!response.ok) throw new Error()
-          const result = await response.json()
-          added += result.added
-          updated += result.updated
-        } catch {
-          planFailures++
+      setMessage('Checking upcoming trips and queued discovery jobs…')
+      const before = await post('?summary=1')
+      const { tripIds, jobIds }: { tripIds: string[]; jobIds: string[] } =
+        await post('?start=1&prepare=1')
+      async function publish(seed: boolean) {
+        for (const [index, id] of tripIds.entries()) {
+          setMessage(
+            `${seed ? 'Publishing available stops' : 'Refreshing itineraries'} · trip ${index + 1} of ${tripIds.length}`,
+          )
+          try {
+            const result = await post(
+              '?publish=' + encodeURIComponent(id) + (seed ? '&seed=1' : ''),
+              60000,
+            )
+            added += result.added
+          } catch {
+            failed++
+          }
         }
       }
+      await publish(true)
+      for (const [index, id] of jobIds.entries()) {
+        setMessage(
+          `Published ${added} initial entries. Discovery job ${index + 1} of ${jobIds.length}. Completed ${completed}, failed ${failed}. Keep this tab open.`,
+        )
+        try {
+          const { status } = await post('?job=' + encodeURIComponent(id), 120000)
+          if (status === 'success') completed++
+          else if (status !== 'done') failed++
+        } catch {
+          failed++
+        }
+      }
+      await publish(false)
+      const { revisions, counts, queue } = await post('?summary=1')
+      const ids = Object.keys(revisions)
+      const created = ids.filter((id) => before.revisions[id] === undefined).length
+      const updated = ids.filter(
+        (id) => before.revisions[id] !== undefined && before.revisions[id] !== revisions[id],
+      ).length
       setMessage(
-        `Discovery jobs completed ${completed}, failed ${failed}. Itinerary entries added ${added}, updated ${updated}. ${planFailures ? planFailures + ' trips failed to publish. Run again to retry.' : ''}`,
+        [
+          `Upcoming itineraries have ${ids.length} entries. Added ${created}, updated ${updated} during this run.`,
+          `Stops ${counts.stops}, fuel ${counts.fuel}, stays ${counts.stays}, trails ${counts.trails}, open rides ${counts.openRides}, events ${counts.events}.`,
+          `Discovery queue now has ${queue.processing} running, ${queue.pending} pending and ${queue.failed} failed.`,
+          failed ? `${failed} requests failed or timed out. Check System → Jobs.` : '',
+        ].join(' '),
       )
     } catch {
-      setMessage(
-        `Discovery stopped after ${completed} completed jobs. Check System → Jobs and try again.`,
-      )
+      setMessage('Could not read discovery status. Check System → Jobs and try again.')
     } finally {
       setRunning(false)
     }

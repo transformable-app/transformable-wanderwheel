@@ -6,6 +6,7 @@ import type {
   CollectionBeforeValidateHook,
   CollectionConfig,
   Field,
+  PayloadRequest,
 } from 'payload'
 import { adminOnly } from '@/access/adminOnly'
 import { line, zone } from '@/lib/wanderwheel/schema'
@@ -38,29 +39,31 @@ const bumpTripRevision: CollectionBeforeChangeHook = ({ data, operation, origina
   return data
 }
 
-const cascadeTripChildren: CollectionAfterDeleteHook = async ({ doc, req }) => {
+export async function deleteTripChildren(tripId: string, req: PayloadRequest) {
   for (const collection of ['rides', 'stops', 'trip-shares'] as const) {
     const children = await req.payload.find({
       collection,
       depth: 0,
-      limit: 10000,
       pagination: false,
       overrideAccess: true,
       req,
-      where: { trip: { equals: doc.id } },
+      where: { trip: { equals: tripId } },
     })
     for (const child of children.docs) {
       await req.payload.delete({ collection, id: child.id, overrideAccess: true, req })
     }
   }
+}
+const cascadeTripChildren: CollectionAfterDeleteHook = async ({ doc, req }) => {
+  await deleteTripChildren(doc.id, req)
   return doc
 }
 
 // A deleted trail stop must not erase the ride from the logbook.
-const unlinkRides: CollectionAfterDeleteHook = async ({ doc, req }) => {
+export async function unlinkStopRides(stopId: string, req: PayloadRequest) {
   const rides = await req.payload.find({
     collection: 'rides',
-    where: { stop: { equals: doc.id } },
+    where: { stop: { equals: stopId } },
     depth: 0,
     pagination: false,
     overrideAccess: true,
@@ -77,6 +80,9 @@ const unlinkRides: CollectionAfterDeleteHook = async ({ doc, req }) => {
       req,
     })
   }
+}
+const unlinkRides: CollectionAfterDeleteHook = async ({ doc, req }) => {
+  await unlinkStopRides(doc.id, req)
   return doc
 }
 
@@ -222,6 +228,12 @@ export const wanderwheelCollections: CollectionConfig[] = [
       { name: 'image', type: 'upload', relationTo: 'media' },
       { name: 'sourceUrl', type: 'text' },
       { name: 'attribution', type: 'text' },
+      {
+        name: 'expiresAt',
+        type: 'date',
+        admin: { readOnly: true },
+        access: { create: () => false, update: () => false },
+      },
       { name: 'externalId', type: 'text', index: true },
       { name: 'rank', type: 'number', defaultValue: 0 },
       ...(['startsAt', 'endsAt'] as const).map((name): Field => ({
@@ -292,7 +304,13 @@ export const wanderwheelCollections: CollectionConfig[] = [
           if (
             d._status === 'published' &&
             ((d.kind === 'event' && !(Date.parse(d.endsAt) > Date.parse(d.startsAt))) ||
-              (d.kind === 'trail' && (!d.distanceM || !d.difficulty)) ||
+              (d.kind === 'trail' &&
+                (!d.distanceM || !d.difficulty) &&
+                !(
+                  d.expiresAt &&
+                  d.attribution === 'Google Places' &&
+                  d.externalId?.startsWith('google-trail-')
+                )) ||
               (d.sourceUrl && !d.attribution))
           )
             throw new Error('Check event times, trail stats and source attribution')
