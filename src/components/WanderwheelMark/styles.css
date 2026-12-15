@@ -1,0 +1,24 @@
+.wanderwheel-route-dot {
+  offset-path: path('M11 28H25a4 4 0 0 0 0-8H15a4 4 0 0 1 0-8h14');
+  offset-distance: 100%;
+  offset-rotate: 0deg;
+  animation: wanderwheel-route-travel 24s ease-in-out infinite;
+}
+
+@keyframes wanderwheel-route-travel {
+  0%,
+  8.333333%,
+  100% {
+    offset-distance: 100%;
+  }
+  50%,
+  58.333333% {
+    offset-distance: 0%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wanderwheel-route-dot {
+    animation: none;
+  }
+}

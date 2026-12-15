@@ -1,7 +1,15 @@
-export function inviteEmail(site: string, title: string, slug: string, trip: string, token: string) {
+export function inviteEmail(
+  site: string,
+  title: string,
+  slug: string,
+  trip: string,
+  token: string,
+  recipientEmail?: string,
+) {
   const link = new URL('/trips/' + encodeURIComponent(slug), site)
   link.searchParams.set('trip', trip)
   link.searchParams.set('invite', token)
+  if (recipientEmail) link.searchParams.set('email', recipientEmail)
   const name = title.replace(/[\r\n]+/g, ' ')
   return {
     subject: 'Follow my trip: ' + name,

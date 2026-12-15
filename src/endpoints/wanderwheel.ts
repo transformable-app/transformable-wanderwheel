@@ -135,7 +135,7 @@ async function handle(req: PayloadRequest, action: string) {
   const follower = user.roleNames?.includes('Wanderwheel Follower')
   if (
     follower &&
-    !['list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions', 'inviteRedeem'].includes(action)
+    !['list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions', 'inviteRedeem', 'create'].includes(action)
   )
     fail(403, 'VIEWER_ONLY')
   req.context.wanderwheel = true
@@ -212,9 +212,7 @@ async function handle(req: PayloadRequest, action: string) {
       id: t.id,
       slug,
       revision: t.revision,
-      myRole: follower
-        ? 'viewer'
-        : id(t.creator) === uid
+      myRole: id(t.creator) === uid
           ? 'owner'
           : t.members?.find((m) => id(m.user) === uid)?.role,
       startDate: days[0].date,
@@ -420,6 +418,21 @@ async function handle(req: PayloadRequest, action: string) {
     const { clientId, autoPlan, ...raw } = s.tripCreate.parse(input)
     const body = s.details.parse(raw),
       key = request(clientId, autoPlan ? { ...body, autoPlan } : body)
+    if (follower) {
+      const prior = await payload.find({
+        ...opts,
+        collection: 'trips',
+        where: { requestKey: { equals: key.requestKey }, creator: { equals: uid } },
+        limit: 1,
+      })
+      if (prior.docs[0] && prior.docs[0].digest !== key.digest) fail(409, 'CLIENT_ID_REUSED')
+      const owned = await payload.count({
+        collection: 'trips',
+        where: { creator: { equals: uid } },
+        overrideAccess: true,
+      })
+      if (owned.totalDocs > 0 && !prior.docs[0]) fail(402, 'SUBSCRIPTION_REQUIRED')
+    }
     const createdTrip = await once('trips', key, async () => {
       let finalBody = autoPlan ? await planRouteDetails(body, req.signal) : body
       if (!finalBody.route) {
@@ -907,19 +920,21 @@ async function handle(req: PayloadRequest, action: string) {
   if (action === 'inviteLink' || action === 'inviteEmail') {
     if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
     if (!inviteSecret) fail(503, 'INVITES_UNAVAILABLE')
+    const email = action === 'inviteEmail'
+      ? z.strictObject({ email: z.string().trim().max(254).email() }).parse(input).email.trim().toLowerCase()
+      : undefined
     const encoded = Buffer.from(
-      JSON.stringify({ trip, exp: Date.now() + 14 * 86400000, nonce: randomUUID() }),
+      JSON.stringify({ trip, exp: Date.now() + 14 * 86400000, nonce: randomUUID(), ...(email ? { email } : {}) }),
     ).toString('base64url')
     const token = encoded + '.' + signInvite(encoded)
     if (action === 'inviteLink') return json({ token, slug: info.slug, tripId: trip })
-    const { email } = z.strictObject({ email: z.string().trim().max(254).email() }).parse(input)
     const site = getConfiguredPublicSiteURL()
     if (!site || !info.slug || !process.env.SMTP_HOST || !process.env.SMTP_FROM_ADDRESS)
       fail(503, 'INVITE_EMAIL_UNAVAILABLE')
     try {
       await payload.sendEmail({
-        to: email,
-        ...inviteEmail(site, data.title, info.slug, trip, token),
+        to: email!,
+        ...inviteEmail(site, data.title, info.slug, trip, token, email!),
       })
     } catch {
       fail(502, 'INVITE_EMAIL_FAILED')

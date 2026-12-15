@@ -6,6 +6,7 @@ import { JournalMap } from '@/components/Journal/Map'
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('JournalMap step bounds and zoom calculation', () => {
@@ -14,6 +15,97 @@ describe('JournalMap step bounds and zoom calculation', () => {
     { city: 'Tacoma', center: [-122.44, 47.25] },
   ]
   const origin = [-75.17, 39.95]
+
+  it.each([false, true])('parks the top-map van at the selected day with demo=%s', (demo) => {
+    const days = [
+      { city: 'Today', center: [-100, 42] },
+      { city: 'Tomorrow', center: [-122.44, 47.25] },
+      ...(demo ? Array.from({ length: 8 }, (_, i) => ({ city: `Later ${i}`, center: [-122, 47] })) : []),
+    ]
+    const view = render(createElement(JournalMap, {
+      demo,
+      initialMode: 'route',
+      animateVan: true,
+      stopVanAtCurrentDay: true,
+      days,
+      index: 0,
+      origin,
+      route: [origin, [-90, 41], days[0].center, [-110, 44], days[1].center],
+      places: [],
+      visit: vi.fn(),
+      pick: vi.fn(),
+    }))
+    const van = view.getByRole('img', { name: 'NV200 van route animation' })
+    const motion = van.querySelector('animateMotion')!
+    expect(motion.getAttribute('repeatCount')).toBe('1')
+    expect(motion.getAttribute('fill')).toBe('freeze')
+    const endpoint = motion.getAttribute('path')!.split('L').at(-1)!.split(',').map(Number)
+    const pin = view.getByRole('button', { name: 'Today' })
+    expect(endpoint[0] / 540 * 100).toBeCloseTo(parseFloat(pin.style.left))
+    expect(endpoint[1] / 306 * 100).toBeCloseTo(parseFloat(pin.style.top))
+    expect(van.querySelector('.route-van-still')?.getAttribute('transform')).toBe(`translate(${endpoint.join(' ')})`)
+    if (!demo) expect(motion.getAttribute('path')?.match(/[ML]/g)).toHaveLength(4)
+  })
+
+  it('fits the actual viewport without stretching and animates the van on the route', () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback([{ contentRect: { width: 1000, height: 360 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      disconnect() {}
+    })
+    const view = render(createElement(JournalMap, {
+      demo: false,
+      initialMode: 'route',
+      animateVan: true,
+      days: defaultDays,
+      index: 1,
+      origin,
+      route: [origin, [-100, 42], defaultDays[1].center],
+      places: [],
+      visit: vi.fn(),
+      pick: vi.fn(),
+    }))
+    const svg = view.container.querySelector('svg.tiles')
+    expect(svg?.getAttribute('viewBox')).toBe('0 0 1000 360')
+    expect(svg?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet')
+    const motion = view.getByRole('img', { name: 'NV200 van route animation' }).querySelector('animateMotion')
+    expect(motion?.getAttribute('path')?.match(/[ML]/g)).toHaveLength(3)
+    expect(motion?.getAttribute('rotate')).toBe('auto')
+    fireEvent.click(view.getByRole('button', { name: 'Pause van animation' }))
+    expect(view.getByRole('button', { name: 'Play van animation' })).toBeTruthy()
+    fireEvent.mouseDown(view.getByRole('tab', { name: 'Nearby' }), { button: 0 })
+    expect(view.queryByRole('img', { name: 'NV200 van route animation' })).toBeNull()
+  })
+
+  it.each([true, false])('shows the overview route at the last day with planned=%s', (planned) => {
+    const props = {
+      demo: false,
+      initialMode: 'route' as const,
+      planned,
+      index: defaultDays.length - 1,
+      days: defaultDays,
+      origin,
+      places: [],
+      visit: vi.fn(),
+      pick: vi.fn(),
+    }
+    const view = render(createElement(JournalMap, props))
+    expect(view.getByRole('tab', { name: 'Route', selected: true })).toBeTruthy()
+    expect(view.container.querySelector('.tiles polyline')?.getAttribute('stroke-dasharray')).toBe('5 6')
+
+    // Directions arrive after the map mounts; replace the fallback with the road geometry.
+    const route = [origin, [-100, 42], defaultDays[1].center]
+    view.rerender(createElement(JournalMap, { ...props, route }))
+    const line = view.container.querySelector('.tiles polyline')
+    expect(line?.getAttribute('points')?.split(' ')).toHaveLength(route.length)
+    expect(line?.getAttribute('stroke-dasharray')).toBe('')
+
+    fireEvent.mouseDown(view.getByRole('tab', { name: 'Nearby' }), { button: 0 })
+    expect(view.getByRole('tab', { name: 'Nearby', selected: true })).toBeTruthy()
+    expect(view.container.querySelector('.tiles polyline')).toBeNull()
+  })
 
   it.each([
     [true, 0, 'Route'],

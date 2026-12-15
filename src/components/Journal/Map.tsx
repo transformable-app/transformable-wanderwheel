@@ -6,6 +6,8 @@ import {
   Minus,
   Plus,
   LocateFixed,
+  Pause,
+  Play,
   Bus,
   Music2,
   Bike,
@@ -18,6 +20,10 @@ import road from './route.json'
 type Place = { name: string; point?: number[]; kind: string; step?: boolean }
 type Props = {
   demo: boolean
+  initialMode?: 'route' | 'nearby'
+  overview?: { originName: string; showSpot: (marker: number) => void }
+  animateVan?: boolean
+  stopVanAtCurrentDay?: boolean
   planned?: boolean
   destination?: {city:string;center:number[]}
   days: { city: string; center: number[] }[]
@@ -34,6 +40,10 @@ const project = ([x, y]: number[], size: number) => [
 ]
 export function JournalMap({
   demo,
+  initialMode,
+  overview,
+  animateVan = false,
+  stopVanAtCurrentDay = false,
   planned,
   days,
   destination,
@@ -45,8 +55,27 @@ export function JournalMap({
   route,
 }: Props) {
   const startOnRoute = demo ? index !== 1 : planned && index === 0
-  const [mode, setMode] = useState(startOnRoute ? 'route' : 'nearby')
+  const [mode, setMode] = useState<string>(initialMode ?? (startOnRoute ? 'route' : 'nearby'))
   const local = mode === 'nearby'
+  const containerRef = useRef<HTMLDivElement>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [viewport, setViewport] = useState({ width: 540, height: 306 })
+  const { width, height } = viewport
+  const [vanPaused, setVanPaused] = useState(false)
+  useEffect(() => {
+    if (!containerRef.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+        setViewport({ width: entry.contentRect.width, height: entry.contentRect.height })
+      }
+    })
+    observer.observe(containerRef.current)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (vanPaused) svgRef.current?.pauseAnimations?.()
+    else svgRef.current?.unpauseAnimations?.()
+  }, [vanPaused])
   const [zoom, setZoom] = useState(0)
   const [offset, move] = useState([0, 0])
   const drag = useRef<number[]>([])
@@ -97,7 +126,7 @@ export function JournalMap({
   const ry = range(1)
   const fitLevel =
     rx > 0 || ry > 0
-      ? Math.floor(Math.log2(Math.min(rx > 0 ? 480 / rx : Infinity, ry > 0 ? 215 / ry : Infinity)))
+      ? Math.floor(Math.log2(Math.min(rx > 0 ? (width - 60) / rx : Infinity, ry > 0 ? (height - 91) / ry : Infinity)))
       : 14
 
   const baseLevel = local ? Math.min(14, fitLevel) : Math.min(13, fitLevel)
@@ -107,16 +136,18 @@ export function JournalMap({
   const [cx, cy] = mock ? (local ? [1615, 1570] : [1391, 597]) : center
   const factor = mock ? (local ? 0.455 : 0.22) * 1.5 ** zoom : 1
   const pos = ([x, y]: number[]) => [
-    270 + (x - cx) * factor + offset[0],
-    153 + (y - cy) * factor + offset[1],
+    width / 2 + (x - cx) * factor + offset[0],
+    height / 2 + (y - cy) * factor + offset[1],
   ]
   const style = (p: number[]) => {
     const [x, y] = pos(p)
-    return { left: x / 5.4 + '%', top: y / 3.06 + '%' }
+    return { left: (x / width) * 100 + '%', top: (y / height) * 100 + '%' }
   }
-  const tiles = Array.from({ length: 20 }, (_, i) => [
-    Math.floor((cx - offset[0]) / 256) - 2 + (i % 5),
-    Math.floor((cy - offset[1]) / 256) - 1 + Math.floor(i / 5),
+  const columns = Math.ceil(width / 256) + 2
+  const rows = Math.ceil(height / 256) + 2
+  const tiles = Array.from({ length: columns * rows }, (_, i) => [
+    Math.floor((cx - offset[0] - width / 2) / 256) + (i % columns),
+    Math.floor((cy - offset[1] - height / 2) / 256) + Math.floor(i / columns),
   ])
   const markers = local
     ? places.map((p) => p.point && project(p.point, size))
@@ -138,12 +169,36 @@ export function JournalMap({
       }
     })
   }
+  let vanPoints = !local && animateVan
+    ? mock
+      ? `${road.past} ${road.future}`.match(/-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/g)!.map((point) => pos(point.split(',').map(Number)))
+      : (route?.length ? route : points).map((point) => pos(project(point, size)))
+    : []
+  if (stopVanAtCurrentDay && vanPoints.length > 0) {
+    // Match each day's waypoint in order, including routes that return to the origin.
+    let end = 0
+    for (let day = 0; day <= Math.min(index, days.length - 1); day++) {
+      const target = pos(mock ? road.cities[day + 1] : project(days[day].center, size))
+      let nearest = Infinity
+      for (let i = end; i < vanPoints.length; i++) {
+        const distance = Math.hypot(vanPoints[i][0] - target[0], vanPoints[i][1] - target[1])
+        if (distance < nearest) {
+          nearest = distance
+          end = i
+        }
+      }
+    }
+    const target = pos(mock ? road.cities[index + 1] : project(days[index].center, size))
+    vanPoints = [...vanPoints.slice(0, end + 1), target]
+  }
+  const vanPath = vanPoints.map((point, i) => `${i ? 'L' : 'M'}${point.join(',')}`).join(' ')
   return (
-    <div className="atlas">
+    <div className="atlas" ref={containerRef}>
       <svg
+        ref={svgRef}
         className="tiles"
-        viewBox="0 0 540 306"
-        preserveAspectRatio="none"
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="xMidYMid meet"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = [e.clientX, e.clientY, ...offset]
@@ -152,8 +207,8 @@ export function JournalMap({
           if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
           const [x, y, a, b] = drag.current
           move([
-            a + ((e.clientX - x) * 540) / e.currentTarget.clientWidth,
-            b + ((e.clientY - y) * 306) / e.currentTarget.clientHeight,
+            a + ((e.clientX - x) * width) / e.currentTarget.clientWidth,
+            b + ((e.clientY - y) * height) / e.currentTarget.clientHeight,
           ])
         }}
       >
@@ -191,6 +246,8 @@ export function JournalMap({
             x={cx - offset[0]}
             y={cy - offset[1]}
             size={size}
+            width={width}
+            height={height}
           />
         )}
         <g transform={`translate(${pos([0, 0]).join(' ')}) scale(${factor})`}>
@@ -218,6 +275,18 @@ export function JournalMap({
                 />
               )}
         </g>
+        {vanPoints.length > 1 && (
+          <g className="route-van" role="img" aria-label="NV200 van route animation" pointerEvents="none">
+            <title>NV200 · route preview</title>
+            <g className="route-van-moving" key={vanPath}>
+              <animateMotion path={vanPath} dur="40s" repeatCount={stopVanAtCurrentDay ? 1 : 'indefinite'} fill="freeze" rotate="auto" calcMode="paced" />
+              <NV200 />
+            </g>
+            <g className="route-van-still" transform={`translate(${vanPoints[stopVanAtCurrentDay ? vanPoints.length - 1 : 0].join(' ')})`}>
+              <NV200 />
+            </g>
+          </g>
+        )}
       </svg>
       {mock && local && (
         <>
@@ -228,7 +297,7 @@ export function JournalMap({
       )}
       {markers.map((p, i) => {
         if (!p) return null
-        const name = local ? places[i].name : i ? markersByDay[i - 1].city : 'Start'
+        const name = local ? places[i].name : i ? markersByDay[i - 1].city : overview?.originName ?? 'Start'
         const kind = local ? places[i].kind : 'city'
         const here = local ? mock && name === 'The Loop' : i === index + 1
         const Icon = here ? Bus : kind === 'trail' ? Bike : kind === 'event' ? Music2 : MapPin
@@ -237,13 +306,17 @@ export function JournalMap({
             type="button"
             key={i}
             style={style(p)}
+            aria-haspopup={overview && !local ? 'dialog' : undefined}
             className={'pin ' + kind + (here ? ' here' : '')}
             aria-label={name}
             title={name}
-            onClick={() => (local ? pick(i) : visit(Math.min(days.length - 1, Math.max(0, i - 1))))}
+            onClick={() => (local ? pick(i) : overview ? overview.showSpot(i) : visit(Math.min(days.length - 1, Math.max(0, i - 1))))}
           >
-            {(local || here) && <Icon size={18} />}
-            {!local && (here || !i || i === markersByDay.length) && <span>{name}</span>}
+            {(local || here || overview) && <Icon size={18} />}
+            {!local && (overview || here || !i || i === markersByDay.length) && <span
+              className={here || !i || i === markersByDay.length ? undefined : 'spot-name'}
+              style={overview ? { left: '50%', translate: '-50% 0', maxWidth: 160, width: 'max-content', whiteSpace: 'normal', marginLeft: Math.max(86 - pos(p)[0], Math.min(0, width - pos(p)[0] - 86)) } : undefined}
+            >{name}</span>}
           </button>
         )
       })}
@@ -279,6 +352,16 @@ export function JournalMap({
         </button>
       </div>
       <div className="zoom">
+        {vanPoints.length > 1 && (
+          <button
+            type="button"
+            className="route-van-toggle"
+            aria-label={vanPaused ? 'Play van animation' : 'Pause van animation'}
+            onClick={() => setVanPaused((paused) => !paused)}
+          >
+            {vanPaused ? <Play size={18} /> : <Pause size={18} />}
+          </button>
+        )}
         {[Plus, Minus, LocateFixed].map((Icon, i) => (
           <button
             key={i}
@@ -302,5 +385,23 @@ export function JournalMap({
         © OpenStreetMap {mock ? '· OpenFreeMap · OSRM' : route ? '· Google' : ''}
       </a>
     </div>
+  )
+}
+
+// A flat roof view of the compact NV200, facing right along the motion path.
+function NV200() {
+  return (
+    <g stroke="#263a3b" strokeWidth="1.2" strokeLinejoin="round">
+      <rect x="-12" y="-10" width="7" height="4" rx="1" fill="#263a3b" />
+      <rect x="7" y="-10" width="6" height="4" rx="1" fill="#263a3b" />
+      <rect x="-12" y="6" width="7" height="4" rx="1" fill="#263a3b" />
+      <rect x="7" y="6" width="6" height="4" rx="1" fill="#263a3b" />
+      <path d="M-17-8 Q-19 0-17 8 H11 Q18 8 19 3 V-3 Q18-8 11-8Z" fill="#faf8ef" />
+      <path d="M7-6 12-5 Q15 0 12 5 L7 6Z" fill="#82afb2" />
+      <rect x="-13" y="-5" width="17" height="10" rx="2" fill="#e6e3d8" />
+      <path d="M-17-4V4 M-13 0H4" fill="none" stroke="#b6bbb3" />
+      <path d="M16-5V-2 M16 2V5" stroke="#edc776" strokeWidth="2" />
+      <path d="M-17-6V-4 M-17 4V6" stroke="#b44e37" strokeWidth="2" />
+    </g>
   )
 }

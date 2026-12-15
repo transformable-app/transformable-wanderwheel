@@ -651,7 +651,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     return () => controller.abort()
   }, [signed, checkoutAttempt, privatePage])
   const freeSignup = (
-    <Button type="button" onClick={() => open('Free follower account')}>
+    <Button type="button" onClick={() => open('Free account')}>
       Create a free account
     </Button>
   )
@@ -675,7 +675,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     checkoutURL === undefined
       ? 'Checking account availability…'
       : checkoutURL === null
-        ? 'Paid trip planning is currently unavailable. Following a trip is free.'
+        ? 'Paid planning is currently unavailable. Your first trip is free.'
         : 'Save your trips, stops and rides across devices. After payment, check your email to set your password.'
   async function changeViewer(user: string, remove = false) {
     const members = trip.members.flatMap((m) =>
@@ -709,8 +709,8 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
       open('Sign in')
       return
     }
-    if (panel === 'Free follower account' || panel === 'Sign in') {
-      if (panel === 'Free follower account') {
+    if (panel === 'Free account' || panel === 'Sign in') {
+      if (panel === 'Free account') {
         const result = await fetch('/api/wanderwheel/account', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -789,6 +789,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
         creation.current = { fingerprint, clientId: crypto.randomUUID() }
       const t = await api.create({ ...tripInput, clientId: creation.current.clientId })
       creation.current = null
+      if (followerId) sessionStorage.setItem('wanderwheel-free-trip-saved', t.id)
       if (t.slug) window.location.assign('/trips/' + t.slug)
       else await load(t.id)
       return
@@ -964,14 +965,31 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
             {signed ? 'My trips' : 'Sign in'}
           </Button>
           {signed && !guest && trip.myRole === 'owner' && (
-            <Button variant="outline" onClick={() => open('Trip access')}>
-              Trip access
-            </Button>
+            <>
+              <Button variant="outline" asChild>
+                <a href="#trip-overview">Overview</a>
+              </Button>
+              <Button variant="outline" onClick={() => open('Trip access')}>
+                Trip access
+              </Button>
+            </>
           )}
         </div>
       </header>
       <main className="journal">
         {error && !panel && <p role="alert">{error}</p>}
+        {!signed && !checkingTrip && (
+          <aside className="account-offer free-trip-offer" aria-labelledby="free-trip-heading">
+            <div>
+              <h2 id="free-trip-heading">Plan your first trip for free</h2>
+              <p>
+                Create a free account to save one route, even on a multi-day trip.
+                No credit card required.
+              </p>
+            </div>
+            {freeSignup}
+          </aside>
+        )}
         {privatePage ? (
           checkingTrip || preview === undefined ? (
             <p role="status">Opening trip…</p>
@@ -1112,6 +1130,8 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                 <JournalMap
                   key={trip.id + day.id}
                   demo={guest}
+                  animateVan
+                  stopVanAtCurrentDay
                   planned={trip.status === 'planned'}
                   days={planningDays}
                   destination={trip.planningDays ? trip.days.at(-1) : undefined}
@@ -1135,6 +1155,85 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
               </section>
             </div>
             <TripCalendar days={planningDays} index={index} items={entries} visit={visit} />
+            {(trip.status === 'completed' || (!guest && trip.myRole === 'owner')) && (
+              <section id="trip-overview" className="trip-recap" aria-labelledby="trip-recap-title">
+                <div className="trip-recap-heading">
+                  <div>
+                    <p className="eyebrow">
+                      {trip.status === 'completed' ? 'The journey, remembered' : 'Your journey at a glance'}
+                    </p>
+                    <h2 id="trip-recap-title">Trip overview</h2>
+                    <p>
+                      {trip.title} · {trip.days.length} days ·{' '}
+                      {Math.round(miles(trip.plannedDistanceM)).toLocaleString('en-US')} miles planned
+                      {' · '}{Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles traveled
+                    </p>
+                  </div>
+                  <Button variant="outline" onClick={() => open('Logbook')}>
+                    View full logbook <ChevronRight />
+                  </Button>
+                </div>
+                <div className="trip-recap-map">
+                  <JournalMap
+                    key={trip.id + '-recap'}
+                    demo={false}
+                    initialMode="route"
+                    animateVan
+                    overview={{
+                      originName: trip.origin,
+                      showSpot: (marker) => {
+                        const stop = planningDays[marker - 1] ?? trip.days.at(-1)!
+                        const start = marker === 0
+                        open('Route spot', {
+                          id: start ? 'origin' : stop.id,
+                          name: start ? trip.origin : stop.city,
+                          kind: start ? 'Starting point' : marker > planningDays.length ? 'Destination' : 'Day ' + marker,
+                          dayId: start ? planningDays[0].id : stop.id,
+                          point: start ? trip.originPoint : stop.center,
+                          note: start ? trip.startDate : stop.date,
+                        })
+                      },
+                    }}
+                    planned={trip.status === 'planned'}
+                    days={planningDays}
+                    destination={trip.planningDays ? trip.days.at(-1) : undefined}
+                    origin={trip.originPoint}
+                    index={Math.max(0, trip.days.length - 1)}
+                    places={entries.filter((entry) => entry.point).map((entry) => ({
+                      name: entry.name,
+                      point: entry.point,
+                      kind: entry.kind,
+                    }))}
+                    visit={visit}
+                    pick={(i) => {
+                      const located = entries.filter((entry) => entry.point)[i]
+                      if (located) details(located)
+                    }}
+                    route={route}
+                  />
+                </div>
+                <div className="trip-recap-gallery">
+                  {entries.flatMap((entry) =>
+                    (entry.mediaIds ?? []).map((mediaId) => ({ entry, mediaId })),
+                  ).map(({ entry, mediaId }) => (
+                    <figure key={entry.id + '-' + mediaId}>
+                      <img src={'/api/media/' + encodeURIComponent(mediaId)} alt={entry.name} loading="lazy" />
+                      <figcaption>
+                        <strong>{entry.name}</strong>
+                        <span>{entry.note || entry.kind}</span>
+                      </figcaption>
+                    </figure>
+                  ))}
+                  {!entries.some((entry) => entry.mediaIds?.length) && (
+                    <p className="trip-recap-empty">
+                      {trip.status === 'completed'
+                        ? 'No photos or videos were added to this trip.'
+                        : 'Photos and videos will appear here as you add them to your trip.'}
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
           </>
         )}
       </main>
@@ -1175,9 +1274,9 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
         }}
       >
         <DialogContent className="sheet">
-          <DialogTitle>{panel === 'Details' ? item?.name : panel}</DialogTitle>
+          <DialogTitle>{panel === 'Details' || panel === 'Route spot' ? item?.name : panel}</DialogTitle>
           <DialogDescription>
-            {privatePage ? (
+            {panel === 'Route spot' ? trip.title : privatePage ? (
               preview?.destination ? (
                 'Follow the trip to ' + preview.destination
               ) : (
@@ -1191,6 +1290,18 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
             )}
           </DialogDescription>
           {error && <p role="alert">{error}</p>}
+          {panel === 'Route spot' && item && (
+            <>
+              <p>{item.kind} · {item.note && date(item.note, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
+              {item.point && <p>{item.point[1].toFixed(4)}, {item.point[0].toFixed(4)}</p>}
+              <div>
+                {entries.filter((entry) => entry.dayId === item.dayId).map((entry) => row(entry))}
+              </div>
+              <Button onClick={() => visit(Math.max(0, trip.days.findIndex((d) => d.id === item.dayId)))}>
+                View day
+              </Button>
+            </>
+          )}
           {panel === 'Itinerary' && (
             <>
               {strip}
@@ -1385,7 +1496,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                   </Button>
                 </>
               )}
-              {!followerId && <Button onClick={() => open('New trip')}>New trip</Button>}
+              <Button onClick={() => open('New trip')}>{followerId ? 'Plan my free trip' : 'New trip'}</Button>
               <Button
                 variant="ghost"
                 onClick={() =>
@@ -1459,7 +1570,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
           )}
           {(form ||
             panel === 'Set up your account' ||
-            panel === 'Free follower account' ||
+            panel === 'Free account' ||
             panel === 'Sign in' ||
             panel === 'New trip' ||
             panel === 'Trip progress') && (
@@ -1515,12 +1626,18 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
                     required
                   />
                 </label>
-              ) : panel === 'Free follower account' ? (
+              ) : panel === 'Free account' ? (
                 <>
-                  <p>View trips shared with you. No card required.</p>
+                  <p>Plan one trip for free and follow trips shared with you. No card required.</p>
                   <label>
                     Email
-                    <Input type="email" name="email" autoComplete="email" required />
+                    <Input
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      defaultValue={typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('email') ?? ''}
+                      required
+                    />
                   </label>
                   <label>
                     Password (at least 12 characters)
@@ -1797,7 +1914,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
               <Button disabled={busy || !!timer}>
                 {form || panel === 'Trip progress'
                   ? 'Save'
-                  : panel === 'Set up your account' || panel === 'Free follower account'
+                  : panel === 'Set up your account' || panel === 'Free account'
                     ? 'Create account'
                     : panel === 'Sign in'
                       ? 'Sign in'

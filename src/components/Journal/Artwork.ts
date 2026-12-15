@@ -1,4 +1,6 @@
 import React from 'react'
+import { JournalSky } from './JournalSky'
+import { RadBikes } from './RadBikes'
 
 import { WanderwheelMark } from '@/components/WanderwheelMark'
 
@@ -153,7 +155,7 @@ export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutra
       preserveAspectRatio: 'xMidYMax slice',
       role: 'img',
       'aria-label':
-        'Nissan NV200 in ' +
+        'Nissan NV200 with a white RadMission 1 and green RadRunner 2 in ' +
         'the landscape' +
         (kind === 'neutral' ? '' : ', ' + kind) +
         (night ? ' at night' : ''),
@@ -202,6 +204,7 @@ export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutra
         r: night ? 27 : 48,
         fill: night ? '#fff4ca' : '#f96c39',
       }),
+    kind !== 'neutral' && React.createElement(JournalSky, { kind, night, variation }),
     kind !== 'clear' &&
       React.createElement(
         'g',
@@ -385,7 +388,13 @@ export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutra
       fill: snow ? 'white' : night ? '#606071' : '#f9ce90',
       d: 'M0 217L600 207V212L0 228ZM346 237L600 220V223Z',
     }),
-    React.createElement('g', { className: 'vanGroup' }, React.createElement(NV200, { night })),
+    React.createElement(
+      'g',
+      { className: 'vanGroup' },
+      React.createElement(RadBikes, { foreground: false }),
+      React.createElement(NV200, { night }),
+      React.createElement(RadBikes, { foreground: true }),
+    ),
     (rain || snow) &&
       Array.from({ length: snow ? 125 : kind === 'drizzle' ? 44 : 99 }, (_, i) => {
         const x = (i * 137) % 600,
