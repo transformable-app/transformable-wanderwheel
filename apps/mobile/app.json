@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Wanderwheel",
+    "slug": "wanderwheel",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "wanderwheel",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.transformable.wanderwheel"
+    },
+    "android": {
+      "package": "app.transformable.wanderwheel"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Wanderwheel uses your location to share live trip progress and find nearby stops."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Wanderwheel uses your photo library to attach photos to trip stops and rides."
+        }
+      ]
+    ]
+  }
+}

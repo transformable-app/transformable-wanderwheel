@@ -1058,6 +1058,32 @@ export const myPlugin =
 - `trips` is additionally admin-managed: users with the `Admin` role can read, create, edit and delete trips from the admin panel in every environment. Admins can inspect `stops`, `rides` and `trip-shares` and delete selected IDs via `/api/wanderwheel/admin/delete`. Keep generic writes disabled and share locations private.
 - Admin trip edits must bump `revision` (see `bumpTripRevision`) so mobile clients holding a stale `If-Match` revision get `412 REVISION_CONFLICT` instead of overwriting the change. Admin-created trips get auto-generated `requestKey`/`digest` idempotency fields, and deleting a trip cascades to its stops, rides and shares.
 
+## Mobile iOS Simulator Build (Command Line)
+
+- The Expo app is in `apps/mobile`; its iOS workspace/scheme is `ios/Wanderwheel.xcworkspace` / `Wanderwheel`, and its bundle ID is `app.transformable.wanderwheel`.
+- If `pnpm ios` cannot locate `Simulator.app`, use `xcodebuild` and `simctl` directly. With Xcode 27.3, the iOS Simulator SDK rejects Pods deployment targets below iOS 15 even though generated Pods settings include older values. Override this for the build command; do not edit project files just to change the generated Pod targets:
+
+  ```sh
+  cd apps/mobile
+  xcodebuild -workspace ios/Wanderwheel.xcworkspace -scheme Wanderwheel -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/wanderwheel-derived IPHONEOS_DEPLOYMENT_TARGET=15.0 build
+  ```
+
+- Start Expo in another terminal and keep it running so the debug app can load its JavaScript bundle:
+
+  ```sh
+  cd apps/mobile
+  pnpm start --dev-client --offline
+  ```
+
+- List simulators with `xcrun simctl list devices available`; boot one with `xcrun simctl boot <UDID>` if none is already booted. Install and launch on the booted simulator:
+
+  ```sh
+  xcrun simctl install booted /tmp/wanderwheel-derived/Build/Products/Debug-iphonesimulator/Wanderwheel.app
+  xcrun simctl launch booted app.transformable.wanderwheel
+  ```
+
+- Confirm Metro responds at `http://127.0.0.1:8081/status` and capture the simulator display with `xcrun simctl io booted screenshot /tmp/wanderwheel-simulator.png`. `simctl` needs host access to CoreSimulator; Device Hub access being off does not prevent this CLI path when CoreSimulator is available.
+
 ### Wanderwheel Smart Services (routes, places, weather, fuel, enrichment)
 
 - The `wanderwheel-cache` collection is server-only (all access control returns false; helpers in `src/lib/wanderwheel/cache.ts`) with a MongoDB TTL index on `expiresAt`. Google-sourced data must expire within 30 days (Maps ToS); NREL/OSM/open data may cache up to 30 days.

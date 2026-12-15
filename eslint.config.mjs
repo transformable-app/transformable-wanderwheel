@@ -9,7 +9,7 @@ import globals from 'globals'
 
 export default [
   {
-    ignores: ['.next/'],
+    ignores: ['.next/', 'apps/mobile/'],
   },
   {
     files: ['**/*.{js,jsx,mjs,cjs,ts,tsx}'],

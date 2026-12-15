@@ -26,3 +26,9 @@ docs/business-profile-firecrawl/
 # MongoDB
 dump
 mongodb_dump
+
+# Mobile (Expo)
+apps/mobile/.expo/
+apps/mobile/node_modules/
+apps/mobile/ios/
+apps/mobile/android/

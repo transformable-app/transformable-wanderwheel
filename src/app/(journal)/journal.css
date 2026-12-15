@@ -1452,10 +1452,11 @@ body:has(.plan-chat) .journal {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .rad-ramp { animation: ww-ramp-down 11s ease-in-out both; }
-  .rad-exit { animation: ww-bike-unload 2.6s linear var(--delay) backwards; }
-  .rad-park { visibility: hidden; animation: ww-bike-park 3s linear calc(var(--delay) + 2.6s) forwards; }
-  .rad-spokes { animation: ww-bike-roll 5.6s linear var(--delay) both; }
+  .rad-park { visibility: hidden; }
+  .rad-bikes-active .rad-ramp { animation: ww-ramp-down 11s ease-in-out both; }
+  .rad-bikes-active .rad-exit { animation: ww-bike-unload 2.6s linear var(--delay) backwards; }
+  .rad-bikes-active .rad-park { animation: ww-bike-park 3s linear calc(var(--delay) + 2.6s) forwards; }
+  .rad-bikes-active .rad-spokes { animation: ww-bike-roll 5.6s linear var(--delay) both; }
 }
 
 @keyframes ww-ramp-down {

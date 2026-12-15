@@ -1,5 +1,6 @@
 'use client'
-import { useCallback, useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react'
+import Link from 'next/link'
 import {
   ArrowUpRight,
   Sun,
@@ -30,7 +31,7 @@ import { wanderwheel, MobileError } from '@/lib/wanderwheel/client'
 import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { Logo, Poster } from './Artwork'
 import { landscape } from './scene'
-import { bucketForWeatherCode, type WeatherBucket } from '@/lib/wanderwheel/weatherCodes'
+import { createUseWeather } from '@/lib/wanderwheel/createUseWeather'
 import { cities } from './cities'
 import { PlanChat } from './PlanChat'
 import { TripCalendar } from './TripCalendar'
@@ -171,6 +172,8 @@ function validatePlace(p: PlaceValue, label: string, needsRegionAndZone: boolean
     }
   }
 }
+const useWeather = createUseWeather({ useEffect, useLayoutEffect, useState })
+
 export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const [checkingTrip, setCheckingTrip] = useState(Boolean(tripSlug))
   const [trip, setTrip] = useState(sample),
@@ -191,12 +194,6 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const invite = useRef('')
   const creation = useRef<{ fingerprint: string; clientId: string } | null>(null)
   const [focused, setFocused] = useState<string>()
-  const [conditions, forecast] = useState<{
-    key: string
-    kind: WeatherBucket
-    night: boolean
-    temp: number
-  }>()
   const [totals, total] = useState(''),
     [route, path] = useState<number[][]>()
   const [timer, startTimer] = useState<number>()
@@ -207,6 +204,31 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     const interval = setInterval(() => tick(Math.floor((Date.now() - timer) / 1000)), 1000)
     return () => clearInterval(interval)
   }, [timer])
+  useEffect(() => {
+    const root = document.documentElement
+    if (root.classList.contains('rad-bikes-active')) return
+    let start: { x: number; y: number } | null = null
+    const activate = () => {
+      root.classList.add('rad-bikes-active')
+      window.removeEventListener('scroll', activate)
+      window.removeEventListener('mousemove', onMouseMove)
+    }
+    const onMouseMove = (e: MouseEvent) => {
+      if (!start) {
+        start = { x: e.clientX, y: e.clientY }
+        return
+      }
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 24) {
+        activate()
+      }
+    }
+    window.addEventListener('scroll', activate, { passive: true })
+    window.addEventListener('mousemove', onMouseMove, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', activate)
+      window.removeEventListener('mousemove', onMouseMove)
+    }
+  }, [])
   const [originPlace, setOriginPlace] = useState<PlaceValue>(emptyPlace)
   const [destPlace, setDestPlace] = useState<PlaceValue>(emptyPlace)
   const [stopPlace, setStopPlace] = useState<PlaceValue>(emptyPlace)
@@ -477,8 +499,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const focus = places.find((p) => p.id === focused) ?? schedule[0]
   const point =
     focus?.point?.length === 2 && focus.point.every(Number.isFinite) ? focus.point : day.center
-  const locationKey = 'latitude=' + point[1].toFixed(3) + '&longitude=' + point[0].toFixed(3)
-  const weather = conditions?.key === locationKey ? conditions : undefined
+  const { weather, sky } = useWeather(privatePage ? undefined : point)
   const WeatherIcon = weather
     ? {
         clear: weather.night ? Moon : Sun,
@@ -490,43 +511,6 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
         storm: CloudLightning,
       }[weather.kind]
     : MapPin
-  useEffect(() => {
-    if (privatePage) return
-    const controller = new AbortController()
-    const update = async () => {
-      try {
-        const response = await fetch(
-          'https://api.open-meteo.com/v1/forecast?' +
-            locationKey +
-            '&current=temperature_2m,weather_code,is_day&temperature_unit=fahrenheit',
-          { signal: controller.signal, referrerPolicy: 'no-referrer' },
-        )
-        if (!response.ok) throw new Error()
-        const { current } = await response.json()
-        if (
-          !Number.isFinite(current?.temperature_2m) ||
-          !Number.isInteger(current.weather_code) ||
-          ![0, 1].includes(current.is_day)
-        )
-          throw new Error()
-        if (!controller.signal.aborted)
-          forecast({
-            key: locationKey,
-            kind: bucketForWeatherCode(current.weather_code),
-            night: current.is_day === 0,
-            temp: Math.round(current.temperature_2m),
-          })
-      } catch {
-        if (!controller.signal.aborted) forecast(undefined)
-      }
-    }
-    void update()
-    const timer = setInterval(update, 15 * 60_000)
-    return () => {
-      controller.abort()
-      clearInterval(timer)
-    }
-  }, [locationKey, privatePage])
   function details(place: Item) {
     setFocused(place.id)
     open('Details', place)
@@ -915,7 +899,9 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
         />
       )}
       <header className="mast">
-        <Logo />
+        <Link href="/" aria-label="Home">
+          <Logo />
+        </Link>
         {!privatePage && (
           <nav>
             {tabs.map((t, i) => {
@@ -1085,8 +1071,8 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
             <section className="hero">
               <Poster
                 {...landscape(day.city, point, focus?.name)}
-                kind={weather?.kind}
-                night={weather?.night}
+                kind={sky?.kind}
+                night={sky?.night}
               />
               <div>
                 <b>

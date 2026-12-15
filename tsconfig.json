@@ -49,6 +49,7 @@
   ],
   "exclude": [
     "node_modules",
-    "ai-reference-code"
+    "ai-reference-code",
+    "apps/mobile"
   ]
 }
