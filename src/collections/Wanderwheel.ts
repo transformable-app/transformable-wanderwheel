@@ -1,3 +1,4 @@
+import { tripSlug } from '@/lib/wanderwheel/tripSlug'
 import { createHash, randomUUID } from 'node:crypto'
 import type {
   CollectionAfterDeleteHook,
@@ -10,9 +11,6 @@ import { adminOnly } from '@/access/adminOnly'
 import { line, zone } from '@/lib/wanderwheel/schema'
 import { z } from 'zod'
 
-const devAdmin: typeof adminOnly = ({ req }) =>
-  process.env.NODE_ENV === 'development' && adminOnly({ req })
-
 // Internal idempotency fields are assigned by the mobile API. Hidden so admins are not
 // blocked by required values they cannot produce; trips generates them when missing.
 const key: Field[] = [
@@ -20,10 +18,14 @@ const key: Field[] = [
   { name: 'digest', type: 'text', required: true, admin: { hidden: true } },
 ]
 
-const assignTripKeys: CollectionBeforeValidateHook = ({ data, operation }) => {
+const assignTripKeys: CollectionBeforeValidateHook = ({ data, operation, originalDoc }) => {
   if (operation === 'create' && data && !data.requestKey) {
     data.requestKey = 'admin-' + randomUUID()
     data.digest ??= createHash('sha256').update(data.requestKey).digest('hex')
+  }
+  if (data) {
+    data.slug =
+      operation === 'create' ? tripSlug(data.body?.title, data.requestKey) : originalDoc?.slug
   }
   return data
 }
@@ -37,7 +39,7 @@ const bumpTripRevision: CollectionBeforeChangeHook = ({ data, operation, origina
 }
 
 const cascadeTripChildren: CollectionAfterDeleteHook = async ({ doc, req }) => {
-  for (const collection of ['stops', 'rides', 'trip-shares'] as const) {
+  for (const collection of ['rides', 'stops', 'trip-shares'] as const) {
     const children = await req.payload.find({
       collection,
       depth: 0,
@@ -54,6 +56,30 @@ const cascadeTripChildren: CollectionAfterDeleteHook = async ({ doc, req }) => {
   return doc
 }
 
+// A deleted trail stop must not erase the ride from the logbook.
+const unlinkRides: CollectionAfterDeleteHook = async ({ doc, req }) => {
+  const rides = await req.payload.find({
+    collection: 'rides',
+    where: { stop: { equals: doc.id } },
+    depth: 0,
+    pagination: false,
+    overrideAccess: true,
+    req,
+  })
+  for (const ride of rides.docs) {
+    const body = { ...(ride.body as Record<string, unknown>) }
+    delete body.stopId
+    await req.payload.update({
+      collection: 'rides',
+      id: ride.id,
+      data: { body, stop: null, revision: ride.revision + 1 },
+      overrideAccess: true,
+      req,
+    })
+  }
+  return doc
+}
+
 // Journals are written by the mobile API through compare-and-set updates. `adminManaged`
 // collections (trips) additionally let Admins create, edit and delete from the admin panel.
 const privateCollection = (
@@ -64,7 +90,14 @@ const privateCollection = (
   slug,
   admin: {
     group: 'Wanderwheel',
-    hidden: !adminManaged && process.env.NODE_ENV !== 'development',
+    components: adminManaged
+      ? undefined
+      : {
+          beforeListTable: ['@/components/Admin/DeleteJournalEntries#DeleteSelected'],
+          edit: {
+            beforeDocumentControls: ['@/components/Admin/DeleteJournalEntries#DeleteDocument'],
+          },
+        },
     defaultColumns:
       slug === 'trips'
         ? ['id', 'creator', 'updatedAt']
@@ -74,9 +107,8 @@ const privateCollection = (
   },
   graphQL: false,
   access: {
-    admin: adminManaged ? adminOnly : devAdmin,
-    read: ({ req }) =>
-      req.context.wanderwheel === true || (adminManaged ? adminOnly({ req }) : devAdmin({ req })),
+    admin: adminOnly,
+    read: ({ req }) => req.context.wanderwheel === true || adminOnly({ req }),
     create: ({ req }) => req.context.wanderwheel === true || (adminManaged && adminOnly({ req })),
     update: adminManaged ? adminOnly : () => false,
     delete: adminManaged ? adminOnly : () => false,
@@ -87,7 +119,9 @@ const privateCollection = (
         beforeChange: [bumpTripRevision],
         afterDelete: [cascadeTripChildren],
       }
-    : undefined,
+    : slug === 'stops'
+      ? { afterDelete: [unlinkRides] }
+      : undefined,
   fields: [
     { name: 'creator', type: 'relationship', relationTo: 'users', required: true, index: true },
     { name: 'revision', type: 'number', required: true, defaultValue: 1 },
@@ -118,6 +152,13 @@ export const wanderwheelCollections: CollectionConfig[] = [
     'trips',
     [
       ...key,
+      {
+        name: 'planChat',
+        type: 'json',
+        admin: { hidden: true },
+        access: { create: () => false, update: () => false },
+      },
+      { name: 'slug', type: 'text', admin: { readOnly: true } },
       {
         name: 'members',
         type: 'array',
@@ -164,7 +205,12 @@ export const wanderwheelCollections: CollectionConfig[] = [
     versions: { drafts: true },
     fields: [
       { name: 'title', type: 'text', required: true, maxLength: 100 },
-      { name: 'kind', type: 'select', options: ['stop', 'trail', 'camp', 'event'], required: true },
+      {
+        name: 'kind',
+        type: 'select',
+        options: ['stop', 'trail', 'camp', 'event', 'utility'],
+        required: true,
+      },
       { name: 'summary', type: 'textarea' },
       { name: 'point', type: 'point', index: true, required: true },
       {
@@ -205,6 +251,20 @@ export const wanderwheelCollections: CollectionConfig[] = [
         hasMany: true,
         options: ['scenic', 'riverfront', 'family', 'loop', 'shaded', 'climbing', 'bike', 'hike'],
         admin: { condition: (d) => d.kind === 'trail' },
+      },
+      {
+        // Rainy-day briefing backups prefer indoor picks among stops, camps and events.
+        name: 'indoor',
+        type: 'checkbox',
+        defaultValue: false,
+        admin: { condition: (d) => ['stop', 'camp', 'event'].includes(d.kind) },
+      },
+      {
+        name: 'utilityTags',
+        type: 'select',
+        hasMany: true,
+        options: ['restArea', 'drinkingWater', 'dumpStation'],
+        admin: { condition: (d) => d.kind === 'utility' },
       },
       { name: 'distanceM', type: 'number', min: 1 },
       { name: 'gainM', type: 'number', min: 0 },
@@ -256,11 +316,11 @@ export const wanderwheelCollections: CollectionConfig[] = [
       {
         name: 'kind',
         type: 'select',
-        options: ['route', 'places', 'place-detail', 'gemini', 'osm'],
+        options: ['route', 'places', 'place-detail', 'gemini', 'osm', 'weather', 'ev', 'job'],
         required: true,
       },
       { name: 'payload', type: 'json', required: true },
-      { name: 'expiresAt', type: 'date', required: true, index: true },
+      { name: 'expiresAt', type: 'date', required: true },
     ],
   },
 ]

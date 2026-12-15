@@ -119,11 +119,11 @@ function NV200({ night }: { night: boolean }) {
       }),
   )
 }
-export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
+export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutral' }) {
   const id = React.useId().replace(/:/g, ''),
     snow = kind === 'snow',
-    rain = ['rain', 'storm'].includes(kind),
-    cloudy = ['cloud', 'fog', 'snow', 'rain', 'storm'].includes(kind)
+    rain = ['rain', 'storm', 'drizzle'].includes(kind),
+    cloudy = ['cloudy', 'fog', 'snow', 'rain', 'storm', 'drizzle'].includes(kind)
   const city = scene <= 3 || scene === 9,
     water = city || scene === 10 || scene === 11
   const sky = night
@@ -152,7 +152,11 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
       viewBox: '0 0 600 240',
       preserveAspectRatio: 'xMidYMax slice',
       role: 'img',
-      'aria-label': 'Nissan NV200 in ' + 'the landscape' + (night ? ' at night' : ''),
+      'aria-label':
+        'Nissan NV200 in ' +
+        'the landscape' +
+        (kind === 'neutral' ? '' : ', ' + kind) +
+        (night ? ' at night' : ''),
     },
     React.createElement(
       'defs',
@@ -179,6 +183,7 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
     ),
     React.createElement('path', { fill: 'url(#' + id + 'sky)', d: 'M0 0H600V240H0Z' }),
     night &&
+      !cloudy &&
       Array.from({ length: 39 }, (_, i) =>
         React.createElement('circle', {
           key: i,
@@ -191,7 +196,8 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
     !cloudy &&
       kind !== 'neutral' &&
       React.createElement('circle', {
-        cx: '353',
+        className: 'skyLight',
+        cx: 353 + variation,
         cy: '79',
         r: night ? 27 : 48,
         fill: night ? '#fff4ca' : '#f96c39',
@@ -199,7 +205,11 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
     kind !== 'clear' &&
       React.createElement(
         'g',
-        { fill: night ? '#52617a' : rain ? '#486577' : '#fff5df', opacity: cloudy ? 0.72 : 0.85 },
+        {
+          className: 'skyClouds',
+          fill: night ? '#52617a' : rain ? '#486577' : '#fff5df',
+          opacity: cloudy ? 0.72 : 0.85,
+        },
         Array.from({ length: cloudy ? 10 : 3 }, (_, i) =>
           React.createElement('path', {
             key: i,
@@ -217,6 +227,7 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
       ),
     kind === 'storm' &&
       React.createElement('path', {
+        className: 'skyBolt',
         d: 'M337 31l-25 40h14l-11 26 36-41h-17l16-25Z',
         fill: '#ffe582',
       }),
@@ -230,7 +241,10 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
               { key: row, fill: row ? mid : far },
               Array.from({ length: 29 }, (_, i) => {
                 const x = i * 23 - 5 + row * 5,
-                  h = 19 + ((i * 43 + scene * 17 + row * 29) % (row ? 44 : scene === 2 ? 84 : 61))
+                  h =
+                    19 +
+                    ((i * 43 + variation + 40 + scene * 17 + row * 29) %
+                      (row ? 44 : scene === 2 ? 84 : 61))
                 return React.createElement(
                   'g',
                   { key: i },
@@ -289,7 +303,7 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
           null,
           React.createElement('path', {
             fill: far,
-            transform: 'translate(' + (scene - 6) * 16 + ' 0)',
+            transform: 'translate(' + ((scene - 6) * 12 + variation) + ' 0)',
             d:
               scene === 4
                 ? 'M-120 127Q40 83 160 130T442 115T720 140V220H-120Z'
@@ -299,7 +313,7 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
           }),
           scene >= 7 &&
             React.createElement('path', {
-              transform: 'translate(' + (scene - 6) * 16 + ' 0)',
+              transform: 'translate(' + ((scene - 6) * 12 + variation) + ' 0)',
               d: 'M165 80L228 26L275 68L239 51L243 65L224 47L196 76L206 57ZM392 77L420 57L450 79L418 68Z',
               fill: '#fff2d5',
             }),
@@ -321,7 +335,7 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
               ),
             ),
           Array.from({ length: 50 }, (_, i) =>
-            tree(i * 13, 160, 9 + Math.sin(i * 5) * 9 + Math.abs(i - 25) * 1.5, i),
+            tree(i * 13, 160, 9 + Math.sin(i * 5 + variation) * 9 + Math.abs(i - 25) * 1.5, i),
           ),
         ),
     React.createElement('path', {
@@ -346,13 +360,18 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
         React.createElement('path', { d: 'M0 160' + 'l15 -14 15 14'.repeat(20), strokeWidth: '3' }),
         React.createElement('path', { d: 'M176 164v21m266-21v23M512 164v24', strokeWidth: '12' }),
       ),
-    !city && [99, 139, 503, 552, 594].map((x, i) => tree(x, 201, [120, 163, 95, 162, 205][i], i)),
+    !city &&
+      [99, 139, 503, 552, 594].map((x, i) =>
+        tree(x + variation / 2, 201, [120, 163, 95, 162, 205][i], i),
+      ),
     kind === 'fog' &&
       [94, 121, 147].map((y) =>
         React.createElement('rect', {
           key: y,
+          className: 'skyMist',
           y,
-          width: '600',
+          x: -40,
+          width: '680',
           height: '21',
           fill: '#e3eeee',
           opacity: '.5',
@@ -368,12 +387,21 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
     }),
     React.createElement('g', { className: 'vanGroup' }, React.createElement(NV200, { night })),
     (rain || snow) &&
-      Array.from({ length: snow ? 125 : 99 }, (_, i) => {
+      Array.from({ length: snow ? 125 : kind === 'drizzle' ? 44 : 99 }, (_, i) => {
         const x = (i * 137) % 600,
           y = (i * i * 17 + i * 13) % 241
+        const motion = {
+          className: snow ? 'skySnow' : 'skyRain',
+          style: {
+            animationDelay: -(i * 0.373) + 's',
+            animationDuration:
+              (snow ? 5 + (i % 5) : kind === 'drizzle' ? 1.5 : 0.72 + (i % 4) * 0.08) + 's',
+          },
+        }
         return snow
           ? React.createElement('circle', {
               key: i,
+              ...motion,
               fill: 'white',
               cx: x,
               cy: y,
@@ -381,6 +409,7 @@ export function Poster({ scene = 2, night = false, kind = 'neutral' }) {
             })
           : React.createElement('path', {
               key: i,
+              ...motion,
               stroke: '#e0f1ff',
               strokeWidth: '1.6',
               opacity: '.66',

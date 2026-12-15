@@ -1,11 +1,25 @@
 import { useState, useRef, useEffect } from 'react'
-import { Compass, Route, Minus, Plus, LocateFixed, Bus, Music2, Bike, MapPin } from 'lucide-react'
+import {
+  Compass,
+  Radar,
+  Route,
+  Minus,
+  Plus,
+  LocateFixed,
+  Bus,
+  Music2,
+  Bike,
+  MapPin,
+} from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { RadarLayer } from './RadarLayer'
 import road from './route.json'
 
 type Place = { name: string; point?: number[]; kind: string; step?: boolean }
 type Props = {
   demo: boolean
+  planned?: boolean
+  destination?: {city:string;center:number[]}
   days: { city: string; center: number[] }[]
   index: number
   places: Place[]
@@ -18,8 +32,20 @@ const project = ([x, y]: number[], size: number) => [
   ((x + 180) / 360) * size,
   ((1 - Math.asinh(Math.tan((y * Math.PI) / 180)) / Math.PI) / 2) * size,
 ]
-export function JournalMap({ demo, days, index, places, visit, pick, origin, route }: Props) {
-  const [mode, setMode] = useState(demo && index !== 1 ? 'route' : 'nearby')
+export function JournalMap({
+  demo,
+  planned,
+  days,
+  destination,
+  index,
+  places,
+  visit,
+  pick,
+  origin,
+  route,
+}: Props) {
+  const startOnRoute = demo ? index !== 1 : planned && index === 0
+  const [mode, setMode] = useState(startOnRoute ? 'route' : 'nearby')
   const local = mode === 'nearby'
   const [zoom, setZoom] = useState(0)
   const [offset, move] = useState([0, 0])
@@ -28,7 +54,14 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
     setZoom(0)
     move([0, 0])
   }
-  const mock = demo && (!local || index === 1)
+  const [radar, setRadar] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    if (!radar) return
+    const timer = setInterval(() => setRefresh((n) => n + 1), 300000)
+    return () => clearInterval(timer)
+  }, [radar])
+  const mock = !radar && demo && (!local || index === 1)
 
   const hasStepFlags = places.some((p) => typeof p.step === 'boolean')
   const validPoint = (p: Place) =>
@@ -52,7 +85,9 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
     }
   }, [pointsKey])
 
-  const points = [origin, ...days.map((d) => d.center)]
+  const hasArrival = destination && destination.center.join(',') !== days.at(-1)?.center.join(',')
+  const markersByDay = hasArrival ? [...days, destination] : days
+  const points = [origin, ...markersByDay.map((d) => d.center)]
   const localPoints = stepPoints.length > 0 ? stepPoints : [days[index].center]
   const bounds = local ? localPoints : !mock && route?.length ? [...points, ...route] : points
   const base = bounds.map((p) => project(p, 256))
@@ -68,9 +103,7 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
   const baseLevel = local ? Math.min(14, fitLevel) : Math.min(13, fitLevel)
   const level = Math.max(1, Math.min(18, baseLevel + zoom))
   const size = 256 * 2 ** level
-  const center = [0, 1].map(
-    (i) => (Math.min(...base.map((p) => p[i])) + range(i) / 2) * 2 ** level,
-  )
+  const center = [0, 1].map((i) => (Math.min(...base.map((p) => p[i])) + range(i) / 2) * 2 ** level)
   const [cx, cy] = mock ? (local ? [1615, 1570] : [1391, 597]) : center
   const factor = mock ? (local ? 0.455 : 0.22) * 1.5 ** zoom : 1
   const pos = ([x, y]: number[]) => [
@@ -151,6 +184,16 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
                 ),
             )
           )}
+        </g>
+        {radar && (
+          <RadarLayer
+            key={[level, cx, cy, ...offset, refresh].join(':')}
+            x={cx - offset[0]}
+            y={cy - offset[1]}
+            size={size}
+          />
+        )}
+        <g transform={`translate(${pos([0, 0]).join(' ')}) scale(${factor})`}>
           {mock
             ? (local ? [road.mtPast, road.mtFuture] : [road.past, road.future]).map((d, i) => (
                 <path
@@ -185,7 +228,7 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
       )}
       {markers.map((p, i) => {
         if (!p) return null
-        const name = local ? places[i].name : i ? days[i - 1].city : 'Start'
+        const name = local ? places[i].name : i ? markersByDay[i - 1].city : 'Start'
         const kind = local ? places[i].kind : 'city'
         const here = local ? mock && name === 'The Loop' : i === index + 1
         const Icon = here ? Bus : kind === 'trail' ? Bike : kind === 'event' ? Music2 : MapPin
@@ -197,31 +240,44 @@ export function JournalMap({ demo, days, index, places, visit, pick, origin, rou
             className={'pin ' + kind + (here ? ' here' : '')}
             aria-label={name}
             title={name}
-            onClick={() => (local ? pick(i) : visit(Math.max(0, i - 1)))}
+            onClick={() => (local ? pick(i) : visit(Math.min(days.length - 1, Math.max(0, i - 1))))}
           >
             {(local || here) && <Icon size={18} />}
-            {!local && (here || !i || i === days.length) && <span>{name}</span>}
+            {!local && (here || !i || i === markersByDay.length) && <span>{name}</span>}
           </button>
         )
       })}
-      <Tabs
-        value={mode}
-        onValueChange={(v) => {
-          setMode(v)
-          reset()
-        }}
-      >
-        <TabsList aria-label="Map">
-          <TabsTrigger value="route">
-            <Route />
-            Route
-          </TabsTrigger>
-          <TabsTrigger value="nearby">
-            <Compass />
-            Nearby
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      <div className="map-options">
+        <Tabs
+          value={mode}
+          onValueChange={(v) => {
+            setMode(v)
+            reset()
+          }}
+        >
+          <TabsList aria-label="Map">
+            <TabsTrigger value="route">
+              <Route />
+              Route
+            </TabsTrigger>
+            <TabsTrigger value="nearby">
+              <Compass />
+              Nearby
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <button
+          type="button"
+          aria-pressed={radar}
+          onClick={() => {
+            if (demo && (!local || index === 1)) reset()
+            setRadar(!radar)
+          }}
+        >
+          <Radar size={16} />
+          Radar
+        </button>
+      </div>
       <div className="zoom">
         {[Plus, Minus, LocateFixed].map((Icon, i) => (
           <button

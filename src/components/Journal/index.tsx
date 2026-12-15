@@ -1,7 +1,7 @@
 'use client'
-import Link from 'next/link'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import {
+  ArrowUpRight,
   Sun,
   CalendarDays,
   Compass,
@@ -13,7 +13,13 @@ import {
   Plus,
   CheckCircle2,
   UserRound,
-  CloudSun,
+  Moon,
+  Cloud,
+  CloudFog,
+  CloudDrizzle,
+  CloudRain,
+  Snowflake,
+  CloudLightning,
   Tent,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -22,10 +28,14 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { wanderwheel, MobileError } from '@/lib/wanderwheel/client'
 import { Logo, Poster } from './Artwork'
+import { landscape } from './scene'
+import { bucketForWeatherCode, type WeatherBucket } from '@/lib/wanderwheel/weatherCodes'
 import { cities } from './cities'
+import { PlanChat } from './PlanChat'
 import { JournalMap } from './Map'
 import { PlaceLookup, type PlaceValue } from './PlaceLookup'
 import demo from '../../../docs/wanderwheel-day.example.json'
+import { instant } from '@/lib/wanderwheel/localTime'
 const api = wanderwheel('')
 async function pages<T extends { docs: unknown[]; hasNextPage: boolean }>(
   read: (page: number) => Promise<T>,
@@ -118,17 +128,6 @@ const date = (s: string, opts: Intl.DateTimeFormatOptions) =>
 const clock = (at: string, zone: string) =>
   new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })
 const at = (p: Item) => p.startedAt || p.scheduledAt || p.visitedAt || p.startsAt || ''
-function instant(date: string, time: string, zone: string) {
-  const target = Date.parse(date + 'T' + time + ':00Z')
-  let t = target
-  for (let n = 0; n < 3; n++) {
-    const local = new Date(t).toLocaleString('sv-SE', { timeZone: zone }).replace(' ', 'T')
-    const diff = target - Date.parse(local + 'Z')
-    if (!diff) return new Date(t).toISOString()
-    t += diff
-  }
-  throw Error('Choose a valid local time.')
-}
 const tabs = ['Today', 'Itinerary', 'Explore', 'Logbook']
 const icons = [Sun, CalendarDays, Compass, BookOpen]
 const defaultZone = () => {
@@ -168,7 +167,8 @@ function validatePlace(p: PlaceValue, label: string, needsRegionAndZone: boolean
     }
   }
 }
-export default function Journal() {
+export default function Journal({ tripSlug }: { tripSlug?: string }) {
+  const [checkingTrip, setCheckingTrip] = useState(Boolean(tripSlug))
   const [trip, setTrip] = useState(sample),
     [index, select] = useState(1),
     [entries, save] = useState(initial),
@@ -179,9 +179,18 @@ export default function Journal() {
     [error, report] = useState(''),
     [busy, setBusy] = useState(false),
     [signed, sign] = useState(false)
-  const [trips, list] = useState<{ id: string; title: string }[]>([])
-  const [weather, forecast] = useState(''),
-    [totals, total] = useState(''),
+  const [followerId, setFollowerId] = useState<string>()
+  const [trips, list] = useState<{ id: string; title: string; slug?: string | null }[]>([])
+  const invite = useRef('')
+  const creation = useRef<{ fingerprint: string; clientId: string } | null>(null)
+  const [focused, setFocused] = useState<string>()
+  const [conditions, forecast] = useState<{
+    key: string
+    kind: WeatherBucket
+    night: boolean
+    temp: number
+  }>()
+  const [totals, total] = useState(''),
     [route, path] = useState<number[][]>()
   const [timer, startTimer] = useState<number>()
   const [seconds, tick] = useState(0)
@@ -203,9 +212,33 @@ export default function Journal() {
   const [version, refresh] = useState(0),
     seq = useRef(0)
   const guest = trip.id === sample.id,
-    day = trip.days[index],
+    planningDays = trip.planningDays ?? trip.days,
+    day = planningDays[index],
     zone = day.timeZone
-  const canEdit = trip.myRole !== 'viewer'
+  const privatePage = Boolean(tripSlug && guest)
+  const [preview, setPreview] = useState<{
+    origin: string | null
+    destination: string | null
+    scene: number
+    variation: number
+  } | null>()
+  useEffect(() => {
+    if (!privatePage || checkingTrip) return
+    const controller = new AbortController()
+    void fetch('/api/wanderwheel/preview/' + tripSlug, {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted) setPreview(data)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPreview(null)
+      })
+    return () => controller.abort()
+  }, [privatePage, checkingTrip, tripSlug])
+  const canEdit = !followerId && trip.myRole !== 'viewer'
   const searchPlaces = useCallback(async (query: string, signal: AbortSignal) => {
     try {
       return (await api.geocode(query, signal)).results
@@ -299,15 +332,39 @@ export default function Journal() {
   }, [])
   const load = useCallback(
     async (id?: string) => {
-      const docs = (await pages(api.trips)).docs
+      const { docs, followerId } = await pages(api.trips)
+      setFollowerId(followerId)
       list(docs)
       sign(true)
-      const key = id || docs[0]?.id
+      let key = id || (tripSlug ? docs.find((t) => t.slug === tripSlug)?.id : docs[0]?.id)
+      // Older list responses may omit slugs even when the trip detail has one.
+      if (tripSlug && !key) {
+        for (const entry of docs) {
+          if (!entry.slug && (await api.trip(entry.id).read()).slug === tripSlug) {
+            key = entry.id
+            break
+          }
+        }
+      }
+      if (!key && tripSlug) {
+        open('')
+        return
+      }
       if (!key) {
-        open('New trip')
+        if (followerId) {
+          setTrip(sample)
+          select(1)
+          save(initial)
+          open('My trips')
+        } else open('New trip')
         return
       }
       const t = await api.trip(key).read()
+      if (t.slug && tripSlug && t.slug !== tripSlug) {
+        window.location.assign('/trips/' + t.slug)
+        return
+      }
+      setFocused(undefined)
       select(
         Math.max(
           0,
@@ -318,10 +375,11 @@ export default function Journal() {
       setNearby([])
       path(undefined)
       total('')
+      if (t.slug && !tripSlug) window.history.replaceState(null, '', '/trips/' + t.slug)
       setTrip(t)
       open('')
     },
-    [open],
+    [open, tripSlug],
   )
   useEffect(() => {
     try {
@@ -330,13 +388,21 @@ export default function Journal() {
     } catch {
       /* Storage may be disabled. */
     }
+    if (location.hash.startsWith('#setup=')) {
+      invite.current = location.hash.slice(7)
+      history.replaceState(null, '', location.pathname + location.search)
+      open('Set up your account')
+      return
+    }
+    if (invite.current) return
     void fetch('/api/users/me', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
-        if (d.user) void run(() => load())
+        if (d.user) return run(() => load())
       })
       .catch(() => {})
-  }, [load, run])
+      .finally(() => setCheckingTrip(false))
+  }, [load, run, open])
   useEffect(() => {
     const n = ++seq.current
     if (guest) {
@@ -361,23 +427,11 @@ export default function Journal() {
       total(logs.rideCount + ' rides · ' + miles(logs.totalRideDistanceM) + ' mi')
     })
   }, [trip.id, index, version, day, guest, zone, run])
-  useEffect(() => {
-    forecast('')
-    const c = new AbortController()
-    if (guest) return
-    const [x, y] = day.center
-    void fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${y.toFixed(2)}&longitude=${x.toFixed(2)}&current=temperature_2m&temperature_unit=fahrenheit`,
-      { signal: c.signal, referrerPolicy: 'no-referrer' },
-    )
-      .then((r) => r.json())
-      .then((d) => forecast(Math.round(d.current.temperature_2m) + '°F'))
-      .catch(() => {})
-    return () => c.abort()
-  }, [day, guest])
   const schedule = entries
     .filter((p) => p.dayId === day.id && p.kind !== 'ride')
     .sort((a, b) => at(a).localeCompare(at(b)))
+  const firstVisit = schedule.find(p => p.kind === 'stop' && !/^(Gas · |Scenic break · |Explore )/.test(p.name))
+  const dayLabel = !guest && firstVisit ? `Day ${index + 1} via ${firstVisit.name}` : trip.planningDays?.[index]?.label
   const logged = entries
     .filter((p) => p.kind === 'ride' || (p.status === 'logged' && p.kind !== 'trail'))
     .sort((a, b) => at(b).localeCompare(at(a)))
@@ -393,11 +447,69 @@ export default function Journal() {
       .filter((p) => !schedule.some((s) => s.name === p.name))
       .map((p) => ({ ...p, step: false })),
   ]
+  const focus = places.find((p) => p.id === focused) ?? schedule[0]
+  const point =
+    focus?.point?.length === 2 && focus.point.every(Number.isFinite) ? focus.point : day.center
+  const locationKey = 'latitude=' + point[1].toFixed(3) + '&longitude=' + point[0].toFixed(3)
+  const weather = conditions?.key === locationKey ? conditions : undefined
+  const WeatherIcon = weather
+    ? {
+        clear: weather.night ? Moon : Sun,
+        cloudy: Cloud,
+        fog: CloudFog,
+        drizzle: CloudDrizzle,
+        rain: CloudRain,
+        snow: Snowflake,
+        storm: CloudLightning,
+      }[weather.kind]
+    : MapPin
+  useEffect(() => {
+    if (privatePage) return
+    const controller = new AbortController()
+    const update = async () => {
+      try {
+        const response = await fetch(
+          'https://api.open-meteo.com/v1/forecast?' +
+            locationKey +
+            '&current=temperature_2m,weather_code,is_day&temperature_unit=fahrenheit',
+          { signal: controller.signal, referrerPolicy: 'no-referrer' },
+        )
+        if (!response.ok) throw new Error()
+        const { current } = await response.json()
+        if (
+          !Number.isFinite(current?.temperature_2m) ||
+          !Number.isInteger(current.weather_code) ||
+          ![0, 1].includes(current.is_day)
+        )
+          throw new Error()
+        if (!controller.signal.aborted)
+          forecast({
+            key: locationKey,
+            kind: bucketForWeatherCode(current.weather_code),
+            night: current.is_day === 0,
+            temp: Math.round(current.temperature_2m),
+          })
+      } catch {
+        if (!controller.signal.aborted) forecast(undefined)
+      }
+    }
+    void update()
+    const timer = setInterval(update, 15 * 60_000)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+    }
+  }, [locationKey, privatePage])
+  function details(place: Item) {
+    setFocused(place.id)
+    open('Details', place)
+  }
   const visit = (i: number) => {
     if (!guest && index !== i) {
       save([])
       setNearby([])
     }
+    setFocused(undefined)
     select(i)
     if (panel !== 'Itinerary') show('')
   }
@@ -416,7 +528,7 @@ export default function Journal() {
             : MapPin
     const z = trip.days.find((d) => d.id === p.dayId)?.timeZone || zone
     return (
-      <button key={p.id} className="entry" onClick={() => open('Details', p)}>
+      <button key={p.id} className="entry" onClick={() => details(p)}>
         {scheduled && <time>{clock(at(p), z)}</time>}
         <i className={p.kind}>
           <Icon />
@@ -433,8 +545,8 @@ export default function Journal() {
                   : p.kind === 'event'
                     ? 'Event' + (!scheduled && at(p) ? ' · ' + clock(at(p), z) : '')
                     : p.kind === 'camp'
-                      ? 'Camp'
-                      : 'Stop'}
+                      ? 'Overnight stay'
+                      : p.name.startsWith('Gas · ') ? 'Fuel' : 'Stop'}
           </small>
         </span>
         {p.status === 'logged' ? <CheckCircle2 className="done" /> : <ChevronRight />}
@@ -443,7 +555,7 @@ export default function Journal() {
   }
   const strip = (
     <div className="strip">
-      {trip.days.map((d, i) => (
+      {planningDays.map((d, i) => (
         <button aria-pressed={i === index} key={d.id} onClick={() => visit(i)}>
           <small>{date(d.date, { weekday: 'short' })}</small>
           {+d.date.slice(-2)}
@@ -467,7 +579,7 @@ export default function Journal() {
     <section>
       <div className="between">
         <h2>
-          {day.city}, {day.region}
+          {dayLabel ?? [day.city, day.region].filter(Boolean).join(', ')}
         </h2>
         {canEdit && (
           <Button variant="ghost" onClick={() => open('Add stop')}>
@@ -483,9 +595,100 @@ export default function Journal() {
   )
   const form = ['Add stop', 'Log stop', 'Log ride', 'Reschedule'].includes(panel)
   const existing = item?.revision !== undefined
+  const [checkoutURL, setCheckoutURL] = useState<string | null>()
+  const [checkoutAttempt, retryCheckout] = useState(0)
+  useEffect(() => {
+    if (signed || privatePage) return
+    const controller = new AbortController()
+    void fetch('/api/wanderwheel/account', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => (response.ok ? (await response.json()).url : null))
+      .then((url) => {
+        if (!controller.signal.aborted)
+          setCheckoutURL(
+            typeof url === 'string' && url.startsWith('https://buy.stripe.com/') ? url : null,
+          )
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCheckoutURL(null)
+      })
+    return () => controller.abort()
+  }, [signed, checkoutAttempt, privatePage])
+  const freeSignup = (
+    <Button type="button" onClick={() => open('Free follower account')}>
+      Create a free account
+    </Button>
+  )
+  const signup = checkoutURL ? (
+    <Button type="button" onClick={() => window.location.assign(checkoutURL)}>
+      Continue to Stripe Checkout <ArrowUpRight />
+    </Button>
+  ) : checkoutURL === null ? (
+    <Button
+      type="button"
+      variant="outline"
+      onClick={() => {
+        setCheckoutURL(undefined)
+        retryCheckout((value) => value + 1)
+      }}
+    >
+      Check availability again
+    </Button>
+  ) : null
+  const signupMessage =
+    checkoutURL === undefined
+      ? 'Checking account availability…'
+      : checkoutURL === null
+        ? 'Paid trip planning is currently unavailable. Following a trip is free.'
+        : 'Save your trips, stops and rides across devices. After payment, check your email to set your password.'
+  async function changeViewer(user: string, remove = false) {
+    const members = trip.members.flatMap((m) =>
+      m.role === 'owner' ? [] : [{ user: m.user, role: m.role }],
+    )
+    if (!remove && trip.members.some((m) => m.user === user))
+      throw Error('This person already has access.')
+    await api
+      .trip(trip.id)
+      .members(
+        remove ? members.filter((m) => m.user !== user) : [...members, { user, role: 'viewer' }],
+        trip.revision,
+      )
+    await load(trip.id)
+    open('My trips')
+  }
   async function submit(f: FormData) {
     const get = (k: string) => String(f.get(k) || '').trim()
-    if (panel === 'Sign in') {
+    if (panel === 'Set up your account') {
+      const result = await fetch('/api/wanderwheel/account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invite: invite.current, password: f.get('password') }),
+      })
+      if (result.status === 409)
+        throw Error('This account already exists. Sign in with your email.')
+      if (result.status === 403)
+        throw Error('This setup link is invalid or expired. Contact support for a new link.')
+      if (!result.ok) throw Error('Unable to set up your account. Please try again.')
+      invite.current = ''
+      open('Sign in')
+      return
+    }
+    if (panel === 'Free follower account' || panel === 'Sign in') {
+      if (panel === 'Free follower account') {
+        const result = await fetch('/api/wanderwheel/account', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            plan: 'follower',
+            email: get('email'),
+            password: f.get('password'),
+          }),
+        })
+        if (result.status === 409)
+          throw Error('This email already has an account. Sign in instead.')
+        if (result.status === 400)
+          throw Error('Enter a valid email and a password of 12 to 128 characters.')
+        if (!result.ok) throw Error('Free registration is unavailable. Please try again later.')
+      }
       const r = await fetch('/api/users/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -496,16 +699,14 @@ export default function Journal() {
       return
     }
     if (panel === 'Trip progress') {
-      await api
-        .trip(trip.id)
-        .edit(
-          {
-            currentDayId: get('dayId'),
-            traveledDistanceM: Math.round(+get('distance') * 1609.344),
-            status: get('status') as Trip['status'],
-          },
-          trip.revision,
-        )
+      await api.trip(trip.id).edit(
+        {
+          currentDayId: get('dayId'),
+          traveledDistanceM: Math.round(+get('distance') * 1609.344),
+          status: get('status') as Trip['status'],
+        },
+        trip.revision,
+      )
       await load(trip.id)
       return
     }
@@ -523,8 +724,9 @@ export default function Journal() {
         city = destPlace.name.trim(),
         center: [number, number] = [destPlace.longitude!, destPlace.latitude!],
         title = `${origin.split(',')[0].trim()} to ${city}`.slice(0, 100)
-      const t = await api.create({
-        clientId: crypto.randomUUID(),
+      const tripInput: Omit<Parameters<typeof api.create>[0], 'clientId'> = {
+        autoPlan: true,
+        ...(get('routeDetails') ? { routeDetails: get('routeDetails') } : {}),
         origin,
         originPoint: [originPlace.longitude!, originPlace.latitude!],
         title,
@@ -544,11 +746,17 @@ export default function Journal() {
             center: wp ? [wp.longitude!, wp.latitude!] : center,
           }
         }),
-      })
-      await load(t.id)
+      }
+      const fingerprint = JSON.stringify(tripInput)
+      if (creation.current?.fingerprint !== fingerprint)
+        creation.current = { fingerprint, clientId: crypto.randomUUID() }
+      const t = await api.create({ ...tripInput, clientId: creation.current.clientId })
+      creation.current = null
+      if (t.slug) window.location.assign('/trips/' + t.slug)
+      else await load(t.id)
       return
     }
-    const target = trip.days.find((d) => d.id === get('dayId')) ?? day
+    const target = trip.days.find((d) => d.id === get('dayId')) ?? trip.days[index]
     const when = instant(target.date, get('time'), target.timeZone)
     const isStopPlaceLookup = !item && (panel === 'Add stop' || panel === 'Log stop')
     let stopPoint = item?.point as [number, number] | undefined
@@ -627,92 +835,281 @@ export default function Journal() {
           point: stopPoint,
         })
     }
+    setFocused(undefined)
     select(trip.days.indexOf(target))
     refresh((v) => v + 1)
     open('')
   }
   return (
     <>
+      {!guest && !privatePage && (
+        <PlanChat
+          key={trip.id}
+          tripId={trip.id}
+          routeDetails={trip.routeDetails}
+          canEdit={trip.myRole === 'owner'}
+          revision={trip.revision}
+          onChanged={async () => {
+            const updated = await api.trip(trip.id).read()
+            setTrip(updated)
+            select((index) => Math.min(index, updated.days.length - 1))
+            refresh((v) => v + 1)
+          }}
+        />
+      )}
       <header className="mast">
         <Logo />
-        <nav>
-          {tabs.map((t, i) => {
-            const Icon = icons[i]
-            return (
-              <Button
-                variant="ghost"
-                key={t}
-                aria-current={(panel || 'Today') === t ? 'page' : undefined}
-                onClick={() =>
-                  i ? open(t) : visit(trip.days.findIndex((d) => d.id === trip.currentDayId))
-                }
-              >
-                <Icon />
-                {t}
-              </Button>
-            )
-          })}
-        </nav>
-        <Button onClick={() => open(signed ? 'My trips' : 'Sign in')}>
-          <UserRound />
-          {signed ? 'My trips' : 'Sign in'}
-        </Button>
+        {!privatePage && (
+          <nav>
+            {tabs.map((t, i) => {
+              const Icon = icons[i]
+              return (
+                <Button
+                  variant="ghost"
+                  key={t}
+                  aria-current={(panel || 'Today') === t ? 'page' : undefined}
+                  onClick={() =>
+                    i ? open(t) : visit(trip.days.findIndex((d) => d.id === trip.currentDayId))
+                  }
+                >
+                  <Icon />
+                  {t}
+                </Button>
+              )
+            })}
+          </nav>
+        )}
+        <div className="journal-tools">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              const root = document.documentElement
+              const theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
+              root.dataset.theme = theme
+              try {
+                localStorage.setItem('wanderwheel-theme', theme)
+              } catch {
+                // Keep the current page usable when storage is disabled.
+              }
+            }}
+          >
+            <span className="to-dark">
+              <Moon />
+              <span className="sr-only">Switch to dark mode</span>
+            </span>
+            <span className="to-light">
+              <Sun />
+              <span className="sr-only">Switch to light mode</span>
+            </span>
+          </Button>
+          <Button onClick={() => open(signed ? 'My trips' : 'Sign in')}>
+            <UserRound />
+            {signed ? 'My trips' : 'Sign in'}
+          </Button>
+        </div>
       </header>
       <main className="journal">
         {error && !panel && <p role="alert">{error}</p>}
-        <section className="hero">
-          <Poster scene={guest ? index + 1 : 5} />
-          <div>
-            <b>
-              {date(trip.startDate, { month: 'long', day: 'numeric' })} –{' '}
-              {date(trip.endDate, { month: 'short', day: 'numeric' })} / Day {index + 1} of{' '}
-              {trip.days.length}
-            </b>
-            <h1>
-              {trip.origin.split(',')[0]}
-              <br />
-              <em>to</em> {trip.days.at(-1)?.city}
-            </h1>
-            <p>
-              {Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles traveled ·{' '}
-              {Math.max(
-                0,
-                Math.round(miles(trip.plannedDistanceM - trip.traveledDistanceM)),
-              ).toLocaleString('en-US')}{' '}
-              to go
-            </p>
-          </div>
-          <span>
-            <CloudSun />
-            {day.city} · {guest ? 'Sample trip' : weather || 'Day ' + (index + 1)}
-          </span>
-        </section>
-        {strip}
-        <div className="spread">
-          {timeline}
-          <section className="right">
-            <JournalMap
-              key={trip.id + day.id}
-              demo={guest}
-              days={trip.days}
-              origin={trip.originPoint}
-              index={index}
-              places={places}
-              visit={visit}
-              pick={(i) => open('Details', places[i])}
-              route={route}
-            />
-            <div className="between">
-              <h2>Around {day.city}</h2>
-              <Button variant="ghost" onClick={() => open('Explore')}>
-                Explore <ChevronRight />
-              </Button>
+        {privatePage ? (
+          checkingTrip || preview === undefined ? (
+            <p role="status">Opening trip…</p>
+          ) : !preview ? (
+            <section className="account-offer">
+              <div>
+                <h2>Trip unavailable</h2>
+                <p>Check the link with the trip owner.</p>
+              </div>
+              {signed && <Button onClick={() => open('My trips')}>View my trips</Button>}
+            </section>
+          ) : (
+            <>
+              <section className="hero">
+                <Poster scene={preview.scene} variation={preview.variation} />
+                <div>
+                  <b>Wanderwheel · Trip journal</b>
+                  <h1>
+                    {preview.origin && preview.destination ? (
+                      <>
+                        {preview.origin}
+                        <br />
+                        <em>to</em> {preview.destination}
+                      </>
+                    ) : preview.destination ? (
+                      <>
+                        Road trip <em>to</em> {preview.destination}
+                      </>
+                    ) : (
+                      'Road trip'
+                    )}
+                  </h1>
+                </div>
+              </section>
+              <section className="account-offer preview-offer">
+                {signed ? (
+                  <>
+                    <div>
+                      <h2>Follow this trip</h2>
+                      {followerId ? (
+                        <>
+                          <p>
+                            Send your follower ID to the trip owner. Once they add you, refresh to
+                            see the itinerary and logbook.
+                          </p>
+                          <code>{followerId}</code>
+                        </>
+                      ) : (
+                        <p>Ask the trip owner to add you as a viewer.</p>
+                      )}
+                    </div>
+                    <Button disabled={busy} onClick={() => void run(() => load())}>
+                      Refresh trip access
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <h2>Follow this trip for free</h2>
+                      <p>
+                        Create an account and share your follower ID with the owner to see the
+                        dates, itinerary and logbook.
+                      </p>
+                    </div>
+                    <div>
+                      {freeSignup}
+                      <Button variant="ghost" onClick={() => open('Sign in')}>
+                        Sign in to view trip
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </section>
+            </>
+          )
+        ) : (
+          <>
+            <aside className="trip-banner" aria-label="Trip start and updates">
+              <CalendarDays aria-hidden="true" />
+              <strong>
+                {guest
+                  ? 'Sample trip starts'
+                  : trip.status === 'planned'
+                    ? 'Trip starts'
+                    : 'Trip started'}{' '}
+                <time dateTime={trip.startDate}>
+                  {date(trip.startDate, { month: 'long', day: 'numeric', year: 'numeric' })}
+                </time>
+              </strong>
+              <p>
+                Follow along in the <button onClick={() => open('Itinerary')}>Itinerary</button> for
+                daily plans and the <button onClick={() => open('Logbook')}>Logbook</button> for
+                stops and rides.
+              </p>
+            </aside>
+            <section className="hero">
+              <Poster
+                {...landscape(day.city, point, focus?.name)}
+                kind={weather?.kind}
+                night={weather?.night}
+              />
+              <div>
+                <b>
+                  {date(trip.startDate, { month: 'long', day: 'numeric' })} –{' '}
+                  {date(trip.endDate, { month: 'short', day: 'numeric' })} / Day {index + 1} of{' '}
+                  {trip.days.length}
+                </b>
+                <h1>
+                  {dayLabel ?? (
+                    <>
+                      {trip.origin.split(',')[0]}
+                      <br />
+                      <em>to</em> {trip.days.at(-1)?.city}
+                    </>
+                  )}
+                </h1>
+                <p>
+                  {Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles traveled
+                  ·{' '}
+                  {Math.max(
+                    0,
+                    Math.round(miles(trip.plannedDistanceM - trip.traveledDistanceM)),
+                  ).toLocaleString('en-US')}{' '}
+                  to go
+                </p>
+              </div>
+              <span>
+                <WeatherIcon />
+                <strong>{focus?.name || day.city}</strong> ·{' '}
+                {weather
+                  ? weather.temp + '°F · ' + weather.kind
+                  : guest
+                    ? 'Sample trip'
+                    : 'Day ' + (index + 1)}
+              </span>
+            </section>
+            {strip}
+            <div className="spread">
+              {timeline}
+              <section className="right">
+                <JournalMap
+                  key={trip.id + day.id}
+                  demo={guest}
+                  planned={trip.status === 'planned'}
+                  days={planningDays}
+                  destination={trip.planningDays ? trip.days.at(-1) : undefined}
+                  origin={trip.originPoint}
+                  index={index}
+                  places={places}
+                  visit={visit}
+                  pick={(i) => details(places[i])}
+                  route={route}
+                />
+                <div className="between">
+                  <h2>{day.city === trip.days[index].city ? 'Around ' + day.city : 'Along the route'}</h2>
+                  <Button variant="ghost" onClick={() => open('Explore')}>
+                    Explore <ChevronRight />
+                  </Button>
+                </div>
+                <div className="picks">{nearby.slice(0, 2).map((p) => row(p))}</div>
+                {!nearby.length && <p>No listings nearby.</p>}
+              </section>
             </div>
-            <div className="picks">{nearby.slice(0, 2).map((p) => row(p))}</div>
-            {!nearby.length && <p>No listings nearby.</p>}
-          </section>
-        </div>
+          </>
+        )}
       </main>
+      {!privatePage && (
+        <footer className="journal">
+          {!signed && (
+            <section className="account-offer">
+              <div>
+                <h2>Follow a trip for free</h2>
+                <p>
+                  Create an account and share your follower ID with the trip owner to see their
+                  itinerary and logbook.
+                </p>
+                {freeSignup}
+              </div>
+              <div className="paid-offer">
+                <h3>Plan your own trips</h3>
+                <p role="status">{signupMessage}</p>
+                {signup}
+              </div>
+            </section>
+          )}
+          <div className="hosting-footer">
+            <div>
+              <h2>Host your own copy of Wanderwheel</h2>
+              <p>Plan your route and keep a trip journal with your travel crew.</p>
+            </div>
+            <Button asChild>
+              <a href="https://transformable.app" target="_blank" rel="noopener noreferrer">
+                Host with transformable.app
+                <ArrowUpRight size={18} aria-hidden="true" />
+              </a>
+            </Button>
+          </div>
+        </footer>
+      )}
       <Dialog
         open={!!panel}
         onOpenChange={(v) => {
@@ -722,7 +1119,17 @@ export default function Journal() {
         <DialogContent className="sheet">
           <DialogTitle>{panel === 'Details' ? item?.name : panel}</DialogTitle>
           <DialogDescription>
-            {guest ? 'Sample trip · Changes stay in this browser' : trip.title} · {day.city}
+            {privatePage ? (
+              preview?.destination ? (
+                'Follow the trip to ' + preview.destination
+              ) : (
+                'Wanderwheel · Private trip'
+              )
+            ) : (
+              <>
+                {guest ? 'Sample trip · Changes stay in this browser' : trip.title} · {dayLabel ?? day.city}
+              </>
+            )}
           </DialogDescription>
           {error && <p role="alert">{error}</p>}
           {panel === 'Itinerary' && (
@@ -796,17 +1203,83 @@ export default function Journal() {
           )}
           {panel === 'My trips' && (
             <>
-              {trips.map((t) => (
-                <Button key={t.id} variant="outline" onClick={() => run(() => load(t.id))}>
-                  {t.title}
-                </Button>
-              ))}
-              {!guest && trip.myRole === 'owner' && (
-                <Button variant="outline" onClick={() => open('Trip progress')}>
-                  Update trip progress
-                </Button>
+              {followerId && (
+                <>
+                  <strong>Your follower ID</strong>
+                  <code>{followerId}</code>
+                  <p>
+                    Send this ID to the trip owner. They can add you in My trips. Refresh here to
+                    see newly shared trips.
+                  </p>
+                  <Button variant="outline" disabled={busy} onClick={() => void run(() => load())}>
+                    Refresh shared trips
+                  </Button>
+                </>
               )}
-              <Button onClick={() => open('New trip')}>New trip</Button>
+              {trips.map((t) =>
+                t.slug ? (
+                  <Button key={t.id} variant="outline" asChild>
+                    <a href={'/trips/' + t.slug}>{t.title}</a>
+                  </Button>
+                ) : (
+                  <Button
+                    key={t.id}
+                    variant="outline"
+                    onClick={() =>
+                      run(async () => {
+                        const detail = await api.trip(t.id).read()
+                        if (!detail.slug)
+                          throw Error('This trip has no URL yet. Refresh and try again.')
+                        window.location.assign('/trips/' + detail.slug)
+                      })
+                    }
+                  >
+                    {t.title}
+                  </Button>
+                ),
+              )}
+              {!guest && trip.myRole === 'owner' && (
+                <>
+                  {Array.isArray(trip.members) && (
+                    <>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          const user = String(new FormData(e.currentTarget).get('user')).trim()
+                          void run(() => changeViewer(user))
+                        }}
+                      >
+                        <label>
+                          Follower ID for {trip.title}
+                          <Input
+                            name="user"
+                            required
+                            pattern="[a-f0-9]{24}"
+                            placeholder="Paste a follower ID"
+                          />
+                        </label>
+                        <Button disabled={busy}>Add viewer</Button>
+                      </form>
+                      {trip.members
+                        .filter((m) => m.role === 'viewer')
+                        .map((m) => (
+                          <Button
+                            key={m.user}
+                            disabled={busy}
+                            variant="outline"
+                            onClick={() => void run(() => changeViewer(m.user, true))}
+                          >
+                            Remove {m.user}
+                          </Button>
+                        ))}
+                    </>
+                  )}
+                  <Button variant="outline" onClick={() => open('Trip progress')}>
+                    Update trip progress
+                  </Button>
+                </>
+              )}
+              {!followerId && <Button onClick={() => open('New trip')}>New trip</Button>}
               <Button
                 variant="ghost"
                 onClick={() =>
@@ -820,7 +1293,12 @@ export default function Journal() {
               </Button>
             </>
           )}
-          {(form || panel === 'Sign in' || panel === 'New trip' || panel === 'Trip progress') && (
+          {(form ||
+            panel === 'Set up your account' ||
+            panel === 'Free follower account' ||
+            panel === 'Sign in' ||
+            panel === 'New trip' ||
+            panel === 'Trip progress') && (
             <form
               key={panel}
               onSubmit={(e) => {
@@ -834,9 +1312,9 @@ export default function Journal() {
                   <label>
                     Current day
                     <select name="dayId" defaultValue={trip.currentDayId}>
-                      {trip.days.map((d) => (
+                      {trip.days.map((d, i) => (
                         <option key={d.id} value={d.id}>
-                          {d.date} · {d.city}
+                          {d.date} · {trip.planningDays?.[i]?.label ?? d.city}
                         </option>
                       ))}
                     </select>
@@ -861,6 +1339,45 @@ export default function Journal() {
                     </select>
                   </label>
                 </>
+              ) : panel === 'Set up your account' ? (
+                <label>
+                  Choose a password (at least 12 characters)
+                  <Input
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={12}
+                    maxLength={128}
+                    required
+                  />
+                </label>
+              ) : panel === 'Free follower account' ? (
+                <>
+                  <p>View trips shared with you. No card required.</p>
+                  <label>
+                    Email
+                    <Input type="email" name="email" autoComplete="email" required />
+                  </label>
+                  <label>
+                    Password (at least 12 characters)
+                    <Input
+                      type="password"
+                      name="password"
+                      autoComplete="new-password"
+                      minLength={12}
+                      maxLength={128}
+                      required
+                    />
+                  </label>
+                  <Button
+                    className="order-last"
+                    type="button"
+                    variant="link"
+                    onClick={() => open('Sign in')}
+                  >
+                    Already have an account? Sign in
+                  </Button>
+                </>
               ) : panel === 'Sign in' ? (
                 <>
                   <label>
@@ -871,7 +1388,16 @@ export default function Journal() {
                     Password
                     <Input name="password" type="password" required />
                   </label>
-                  <Link href="/create-account">Create a traveler account</Link>
+                  <div className="signup-help">
+                    {freeSignup}
+                    {!privatePage && (
+                      <>
+                        <strong>Plan your own trips</strong>
+                        <p role="status">{signupMessage}</p>
+                        {signup}
+                      </>
+                    )}
+                  </div>
                 </>
               ) : panel === 'New trip' ? (
                 <>
@@ -929,6 +1455,21 @@ export default function Journal() {
                   <small>
                     Optional daily waypoints start on day one. Remaining days use the destination.
                   </small>
+                  <label className="grid gap-1">
+                    Route details (optional)
+                    <textarea
+                      name="routeDetails"
+                      rows={4}
+                      maxLength={4000}
+                      className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      placeholder="For example: Stay overnight in Asheville on the first night, spend two nights near the Smokies, and avoid long driving days."
+                    />
+                    <small>
+                      Describe overnight stops, must-see places, or travel preferences. Saved with
+                      your trip and used for AI planning when available. Stays are suggestions;
+                      you arrange bookings separately.
+                    </small>
+                  </label>
                   {waypoints.map((wp, i) => (
                     <fieldset key={i}>
                       <legend>Day {i + 1}</legend>
@@ -980,7 +1521,9 @@ export default function Journal() {
                       {panel === 'Log ride' ? 'Ride name' : 'Place'}
                       <Input
                         name="name"
-                        defaultValue={item?.name}
+                        defaultValue={item?.name ?? (panel === 'Log ride' && !guest
+                          ? schedule.find(p => p.kind === 'trail' && p.discoveryId && p.status !== 'logged')?.name
+                          : undefined)}
                         readOnly={!!item}
                         required
                         maxLength={100}
@@ -994,9 +1537,9 @@ export default function Journal() {
                       defaultValue={day.id}
                       disabled={existing && item?.kind === 'trail'}
                     >
-                      {trip.days.map((d) => (
+                      {trip.days.map((d, i) => (
                         <option key={d.id} value={d.id}>
-                          {d.date} · {d.city}
+                          {d.date} · {trip.planningDays?.[i]?.label ?? d.city}
                         </option>
                       ))}
                     </select>
@@ -1073,12 +1616,22 @@ export default function Journal() {
                   </label>
                 </>
               )}
+              {panel === 'New trip' && (
+                <p>
+                  Each day starts with a stop, a bike ride and a nearby event when available. You
+                  can reschedule them later.
+                </p>
+              )}
               <Button disabled={busy || !!timer}>
                 {form || panel === 'Trip progress'
                   ? 'Save'
-                  : panel === 'Sign in'
-                    ? 'Sign in'
-                    : 'Create trip'}
+                  : panel === 'Set up your account' || panel === 'Free follower account'
+                    ? 'Create account'
+                    : panel === 'Sign in'
+                      ? 'Sign in'
+                      : busy
+                        ? 'Building itinerary…'
+                        : 'Create trip'}
               </Button>
             </form>
           )}

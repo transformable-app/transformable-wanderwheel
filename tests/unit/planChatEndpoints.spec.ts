@@ -1,0 +1,155 @@
+// @vitest-environment node
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { PayloadRequest } from 'payload'
+import { mobileEndpoints } from '@/endpoints/wanderwheel'
+import type { PlanSnapshot, PlanState } from '@/lib/wanderwheel/planChat'
+import { revisePlan } from '@/lib/wanderwheel/planChat'
+vi.mock('@/lib/wanderwheel/planChat', async (original) => ({
+  ...(await original<object>()),
+  revisePlan: vi.fn(),
+}))
+vi.mock('@/lib/wanderwheel/cache', () => ({
+  getCached: vi.fn().mockResolvedValue(true),
+  setCached: vi.fn(),
+}))
+const uid = 'a'.repeat(24),
+  tripId = 'b'.repeat(24),
+  stopId = 'c'.repeat(24)
+let trip: {
+  id: string
+  slug: string
+  creator: string
+  revision: number
+  members: { user: string; role: string }[]
+  body: PlanSnapshot['body']
+  planChat?: PlanState
+}
+let stop: {
+  id: string
+  revision: number
+  trip: string
+  creator: string
+  dayId: string
+  body: PlanSnapshot['stops'][number]['body']
+}
+const updateOne = vi.fn(async (query, update) => {
+  if (query.revision !== trip.revision) return { matchedCount: 0 }
+  Object.assign(trip, structuredClone(update.$set))
+  trip.revision++
+  return { matchedCount: 1 }
+})
+beforeEach(() => {
+  vi.clearAllMocks()
+  trip = {
+    id: tripId,
+    slug: 'summer',
+    creator: uid,
+    revision: 1,
+    members: [],
+    body: {
+      title: 'Summer',
+      origin: 'Chicago',
+      originPoint: [-87.63, 41.89],
+      days: [
+        {
+          id: 'day-1',
+          date: '2026-06-16',
+          city: 'Chicago',
+          region: 'IL',
+          timeZone: 'America/Chicago',
+          center: [-87.63, 41.89],
+        },
+      ],
+      currentDayId: 'day-1',
+      plannedDistanceM: 1000,
+      traveledDistanceM: 0,
+      status: 'active',
+    },
+  }
+  stop = {
+    id: stopId,
+    revision: 1,
+    trip: tripId,
+    creator: uid,
+    dayId: 'day-1',
+    body: { dayId: 'day-1', name: 'Lunch', kind: 'stop', scheduledAt: '2026-06-16T18:00:00Z' },
+  }
+  vi.mocked(revisePlan).mockImplementation(async (_message, current) => {
+    const snapshot = structuredClone(current)
+    snapshot.body.title = 'Relaxed summer'
+    snapshot.stops[0].body.scheduledAt = '2026-06-16T20:00:00Z'
+    return { reply: 'Moved lunch later.', snapshot }
+  })
+})
+async function call(
+  action: 'chat' | 'rollback' | 'versions',
+  body?: object,
+  revision = trip.revision,
+  userId = uid,
+) {
+  const path = '/mobile/v1/trips/:trip/plan/' + action
+  const endpoint = mobileEndpoints.find((e) => e.path === path)!
+  const request = {
+    user: { id: userId, collection: 'users', roleNames: [] },
+    context: {},
+    routeParams: { trip: tripId },
+    url: 'http://localhost/api/mobile/v1/trips/' + tripId + '/plan/' + action,
+    method: action === 'versions' ? 'GET' : 'POST',
+    headers: new Headers({ 'If-Match': '"' + revision + '"' }),
+    json: async () => body,
+    payload: {
+      db: { collections: { trips: { updateOne } } },
+      logger: { error: vi.fn() },
+      find: async ({ collection }: { collection: string }) => ({
+        docs:
+          collection === 'trips'
+            ? [structuredClone(trip)]
+            : collection === 'stops'
+              ? [structuredClone(stop)]
+              : [],
+      }),
+    },
+  } as unknown as PayloadRequest
+  const response = await endpoint.handler(request)
+  return { status: response.status, data: await response.json() }
+}
+it('atomically saves the original and edited plan, then restores the original as a new version', async () => {
+  const edited = await call('chat', { message: 'Lunch later' })
+  expect(edited.status).toBe(200)
+  expect(edited.data.versions).toHaveLength(2)
+  expect(edited.data.versions[0].snapshot).toBeUndefined()
+  expect(trip.body.title).toBe('Relaxed summer')
+  expect(trip.planChat!.stops[0].body.scheduledAt).toBe('2026-06-16T20:00:00Z')
+  const restored = await call('rollback', { versionId: edited.data.versions[0].id })
+  expect(restored.status).toBe(200)
+  expect(trip.body.title).toBe('Summer')
+  expect(trip.revision).toBe(3)
+  expect(restored.data.versions).toHaveLength(3)
+  expect(trip.planChat!.stops[0].body.scheduledAt).toBe('2026-06-16T18:00:00Z')
+  expect(stop.body.scheduledAt).toBe('2026-06-16T18:00:00Z')
+})
+it('rejects stale changes and viewer writes without invoking Gemini', async () => {
+  expect((await call('chat', { message: 'Change' }, 2)).status).toBe(412)
+  trip.members = [{ user: 'd'.repeat(24), role: 'viewer' }]
+  expect((await call('chat', { message: 'Change' }, 1, 'd'.repeat(24))).status).toBe(403)
+  expect(revisePlan).not.toHaveBeenCalled()
+  expect(updateOne).not.toHaveBeenCalled()
+})
+it('leaves the plan untouched if Gemini fails or a concurrent edit wins', async () => {
+  vi.mocked(revisePlan).mockRejectedValueOnce(new Error('Offline'))
+  expect((await call('chat', { message: 'Change' })).status).toBe(500)
+  expect(trip.revision).toBe(1)
+  vi.mocked(revisePlan).mockImplementationOnce(async (_message, current) => {
+    trip.revision++
+    return { reply: 'Updated', snapshot: current }
+  })
+  expect((await call('chat', { message: 'Change' })).status).toBe(412)
+  expect(trip.planChat).toBeUndefined()
+})
+it('preserves a stop logged after an AI edit when rolling back', async () => {
+  const edited = await call('chat', { message: 'Lunch later' })
+  trip.planChat!.stops[0].body.visitedAt = '2026-06-16T20:00:00Z'
+  const restored = await call('rollback', { versionId: edited.data.versions[0].id })
+  expect(restored.status).toBe(200)
+  expect(trip.planChat!.stops[0].body.visitedAt).toBe('2026-06-16T20:00:00Z')
+})

@@ -1,9 +1,11 @@
 // Portable fetch client. Only type imports, no server dependencies in the native bundle.
 import type { infer as Infer } from 'zod'
 import type * as S from './schema'
+import type { PlanVersion } from './planChat'
 type Trip = Infer<typeof S.details>
 type Summary = Omit<Trip, 'days' | 'route'> & {
   id: string
+  slug?: string | null
   revision: number
   myRole: 'owner' | 'editor' | 'viewer'
   dayCount: number
@@ -19,7 +21,7 @@ type Entry = Infer<typeof S.savedStop> & {
 type Card = {
   id: string
   name: string
-  kind: Entry['kind']
+  kind: Entry['kind'] | 'utility'
   point: [number, number]
   distanceM?: number | null
   startsAt?: string | null
@@ -98,7 +100,7 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
         websiteUri?: string
         editorialSummary?: string
       }>('/places/' + segment(placeId), 'GET', undefined, undefined, signal),
-    trips: (page = 1) => request<Page<Summary>>('/trips?page=' + page),
+    trips: (page = 1) => request<Page<Summary> & { followerId?: string }>('/trips?page=' + page),
     create: (body: Infer<typeof S.tripCreate>) => request<Summary>('/trips', 'POST', body),
     nearby: (lng: number, lat: number, date: string, timeZone: string, kind = 'all', page = 1) =>
       request<Page<Card>>(
@@ -125,7 +127,7 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
       return {
         read: () =>
           request<
-            Summary & Pick<Trip, 'days'> & { members: { user: string; role: Summary['myRole'] }[] }
+            Summary & Pick<Trip, 'days'> & { planningDays?: Array<Trip['days'][number] & { label?: string }>; members: { user: string; role: Summary['myRole'] }[] }
           >(path),
         route: () =>
           request<Summary & { waypoints: [number, number][]; route: Trip['route'] | null }>(
@@ -133,6 +135,22 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
           ),
         edit: (body: Infer<typeof S.tripPatch>, rev: number) =>
           request<Summary>(path, 'PATCH', body, rev),
+        planVersions: () =>
+          request<{ revision: number; versions: PlanVersion[] }>(path + '/plan/versions'),
+        chat: (message: string, revision: number) =>
+          request<{ reply: string; revision: number; versions: PlanVersion[] }>(
+            path + '/plan/chat',
+            'POST',
+            { message },
+            revision,
+          ),
+        rollback: (versionId: string, revision: number) =>
+          request<{ reply: string; revision: number; versions: PlanVersion[] }>(
+            path + '/plan/rollback',
+            'POST',
+            { versionId },
+            revision,
+          ),
         members: (body: Infer<typeof S.members>, rev: number) =>
           request<Summary>(path + '/members', 'PUT', body, rev),
         day: (key: string) =>
@@ -165,9 +183,32 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
                 address?: string
                 point: [number, number]
                 distanceFromTargetM: number
+                source?: 'google_places' | 'nrel'
+                connectors?: Array<'NACS' | 'CCS' | 'CHAdeMO' | 'J1772'>
               }>
             }>
           }>(path + '/fuel-stops', 'POST', body || {}, undefined, signal),
+        briefing: (dayId: string, signal?: AbortSignal) =>
+          request<{
+            dayId: string
+            date: string
+            city: string
+            region: string
+            weather: {
+              date: string
+              weatherCode: number
+              bucket: 'clear' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm'
+              description: string
+              tempMaxC?: number
+              tempMinC?: number
+              precipProbabilityPct?: number
+              windMaxKmh?: number
+            } | null
+            headline: string
+            summary: string
+            backups: Array<{ discoveryId?: string; name: string; kind: string; reason?: string }>
+            aiGenerated: boolean
+          }>(path + '/days/' + segment(dayId) + '/briefing', 'GET', undefined, undefined, signal),
         suggestStops: (
           params?: { dayId?: string; kind?: string; q?: string; limit?: number },
           signal?: AbortSignal,
@@ -221,7 +262,13 @@ export function wanderwheel(origin: string, token?: () => Promise<string>) {
               distanceFromCenterM: number
               matchReason?: string
             }>
-          }>(path + '/days/' + segment(dayId) + '/suggest-trails', 'POST', body || {}, undefined, signal),
+          }>(
+            path + '/days/' + segment(dayId) + '/suggest-trails',
+            'POST',
+            body || {},
+            undefined,
+            signal,
+          ),
         share: (body: Infer<typeof S.share>) =>
           request<{ id: string; expiresAt: string }>(path + '/shares', 'POST', body),
         shares: () =>

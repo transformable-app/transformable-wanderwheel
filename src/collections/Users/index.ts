@@ -55,6 +55,7 @@ const assignAdminRoleToFirstUser: CollectionBeforeChangeHook = async ({ data, op
     req,
   })
   if (totalDocs > 0) return data
+  if (req.context.wanderwheelSignup) throw new Error('Initialize the administrator first.')
 
   const { docs } = await req.payload.find({
     collection: 'roles',

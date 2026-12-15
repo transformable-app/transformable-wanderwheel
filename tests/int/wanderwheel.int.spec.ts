@@ -4,6 +4,9 @@ import { expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { getPayload, handleEndpoints } from 'payload'
 import config from '@/payload.config'
+import { GET as preview } from '@/app/(payload)/api/wanderwheel/preview/[slug]/route'
+import { POST as register } from '@/app/(payload)/api/wanderwheel/account/route'
+import { setCached } from '@/lib/wanderwheel/cache'
 import { seedJournal } from '../../scripts/wanderwheel-demo'
 import fixture from '../../docs/wanderwheel-day.example.json'
 
@@ -94,7 +97,86 @@ it.skipIf(!usesTestDatabase)(
       traveledDistanceM: 0,
       status: 'active',
     }
+    const planned = {
+      ...data,
+      autoPlan: true,
+      originPoint: [-87.7, 41.89],
+      clientId: randomUUID(),
+      days: [day, { ...day, id: 'second', date: '2026-06-17' }],
+    }
+    const created = await call(root, 'POST', planned, me.token, 201)
+    expect((await call(root, 'POST', planned, me.token, 201)).id).toBe(created.id)
+    const first = await call(root + '/' + created.id + '/days/' + day.id)
+    expect(first.timeline.map((item: { kind: string }) => item.kind)).toEqual([
+      'stop',
+      'trail',
+      'event',
+    ])
+    expect(first.timeline[2].name).toBe('Jazz at Navy Pier')
+    expect(first.timeline.every((item: { status: string }) => item.status === 'planned')).toBe(true)
+    const second = await call(root + '/' + created.id + '/days/second')
+    expect(second.timeline.map((item: { kind: string }) => item.kind)).toEqual(['stop', 'trail'])
+    const drive = await call(
+      root,
+      'POST',
+      {
+        ...planned,
+        clientId: randomUUID(),
+        originPoint: [-90, 40],
+        days: planned.days.map((d) => ({ ...d, center: [-86, 40] })),
+        route: {
+          type: 'LineString',
+          coordinates: [
+            [-90, 40],
+            [-88, 42],
+            [-86, 40],
+          ],
+        },
+      },
+      me.token,
+      201,
+    )
+    const drivePath = root + '/' + drive.id
+    const driveDetails = await call(drivePath)
+    expect(driveDetails.days.at(-1).center).toEqual([-86, 40])
+    for (const [i, d] of planned.days.entries()) {
+      const expected = [
+        [-89, 41],
+        [-87, 41],
+      ][i]
+      expect(driveDetails.planningDays[i].center).toEqual(expected)
+      expect((await call(drivePath + '/days/' + d.id)).timeline[0].point).toEqual(expected)
+    }
     const trip = await call(root, 'POST', data, me.token, 201)
+    expect(trip.slug).toMatch(/^chicago-[a-f0-9]{16}$/)
+    const publicPreview = (slug: string) =>
+      preview(new Request('http://localhost:3000/api/wanderwheel/preview/' + slug), {
+        params: Promise.resolve({ slug }),
+      })
+    // Simulate a journal imported after the connection-time migration.
+    const trips = (payload.db as MongooseAdapter).collections.trips
+    await trips.updateOne({ _id: trip.id }, { $unset: { slug: 1 } })
+    expect((await publicPreview(trip.slug)).status).toBe(404)
+    const listed = await call(root)
+    expect(listed.docs).toContainEqual(expect.objectContaining({ id: trip.id, slug: trip.slug }))
+    expect((await trips.findById(trip.id))?.revision).toBe(trip.revision)
+    const response = await publicPreview(trip.slug)
+    expect(await response.json()).toEqual({
+      origin: 'Philadelphia',
+      destination: 'Chicago',
+      scene: expect.any(Number),
+      variation: expect.any(Number),
+    })
+    expect((await publicPreview('unknown-0123456789abcdef')).status).toBe(404)
+    const duplicateTitle = await call(
+      root,
+      'POST',
+      { ...data, clientId: randomUUID() },
+      me.token,
+      201,
+    )
+    expect(duplicateTitle.slug).not.toBe(trip.slug)
+    expect((await call(root, 'POST', data, me.token, 201)).slug).toBe(trip.slug)
     const path = root + '/' + trip.id
     await call(path, 'GET', undefined, other.token, 404)
     await call('trips/' + trip.id, 'GET', undefined, me.token, 403)
@@ -125,7 +207,38 @@ it.skipIf(!usesTestDatabase)(
     expect(today.nearbyStatus).toBe('ok')
     await call(path + '/stops/' + stop.id, 'PATCH', { note: 'Saved' })
     await call(path + '/stops/' + stop.id, 'PATCH', { note: 'Conflict' }, me.token, 412)
-    await call(path + '/members', 'PUT', [{ user: other.user.id, role: 'viewer' }])
+    const freeEmail = email()
+    const signup = (extra = {}) =>
+      register(
+        new Request('http://localhost:3000/api/wanderwheel/account', {
+          method: 'POST',
+          body: JSON.stringify({ plan: 'follower', email: freeEmail, password, ...extra }),
+        }),
+      )
+    expect((await signup({ roles: [admin.id] })).status).toBe(400)
+    expect((await signup()).status).toBe(200)
+    expect((await signup()).status).toBe(409)
+    const follower = await payload.login({
+      collection: 'users',
+      data: { email: freeEmail, password },
+    })
+    expect(follower.user?.roleNames?.sort()).toEqual(['Customer', 'Wanderwheel Follower'])
+    const followerId = follower.user!.id
+    expect(await call(root, 'GET', undefined, follower.token)).toMatchObject({
+      docs: [],
+      followerId,
+    })
+    await call(root, 'POST', data, follower.token, 403)
+    await call(path, 'GET', undefined, follower.token, 404)
+    await call(path + '/members', 'PUT', [{ user: followerId, role: 'editor' }], me.token, 422)
+    await call(path + '/members', 'PUT', [
+      { user: other.user.id, role: 'viewer' },
+      { user: followerId, role: 'viewer' },
+    ])
+    expect((await call(path, 'GET', undefined, follower.token)).myRole).toBe('viewer')
+    expect((await call(root, 'GET', undefined, follower.token)).docs).toHaveLength(1)
+    await call(path + '/stops', 'POST', entry, follower.token, 403)
+    await call(path + '/members', 'PUT', [], follower.token, 403)
     await call(path, 'GET', undefined, other.token)
     await call(path + '/rides', 'POST', ride, other.token, 403)
     if (process.env.WANDERWHEEL_SHARING === 'true') {
@@ -215,6 +328,7 @@ it.skipIf(!usesTestDatabase)(
     const created = await call('trips', 'POST', { creator: owner.user.id, body }, admin.token, 201)
     expect(created.doc.requestKey).toMatch(/^admin-[0-9a-f-]{36}$/)
     expect(created.doc.digest).toBeTruthy()
+    expect(created.doc.slug).toMatch(/^chicago-[a-f0-9]{16}$/)
     expect(created.doc.revision).toBe(1)
     const trip = { id: created.doc.id }
 
@@ -225,17 +339,194 @@ it.skipIf(!usesTestDatabase)(
     const edited = await call(
       'trips/' + trip.id,
       'PATCH',
-      { body: { ...body, title: 'Chicago Revised' } },
+      { body: { ...body, title: 'Chicago Revised' }, slug: 'attempted-change' },
       admin.token,
     )
     expect(edited.doc.revision).toBe(2)
+    expect(edited.doc.slug).toBe(created.doc.slug)
     await call('mobile/v1/trips/' + trip.id, 'PATCH', {}, owner.token, 412, '"1"')
-    await call('mobile/v1/trips/' + trip.id, 'PATCH', { title: 'Chicago Again' }, owner.token, 200, '"2"')
+    await call(
+      'mobile/v1/trips/' + trip.id,
+      'PATCH',
+      { title: 'Chicago Again' },
+      owner.token,
+      200,
+      '"2"',
+    )
 
     // Non-admins cannot manage trips through the admin API.
     await call('trips', 'POST', { creator: owner.user.id, body }, owner.token, 403)
     await call('trips/' + trip.id, 'PATCH', { body }, owner.token, 403)
     await call('trips/' + trip.id, 'DELETE', undefined, owner.token, 403)
+
+    // Run the dashboard sequence with a cold itinerary and no external providers.
+    const future = { ...day, date: '2099-06-16', center: [-85, 42] as [number, number] }
+    const futureTrip = await call(
+      'trips',
+      'POST',
+      { creator: owner.user.id, body: { ...body, originPoint: [-85.1, 42], days: [future] } },
+      admin.token,
+      201,
+    )
+    const futureId = futureTrip.doc.id
+    for (const kind of ['trails-v2', 'utilities-v2', 'lodging-v2'])
+      await setCached(payload, 'osm:' + kind + ':-85.00,42.00:r25', 'osm', true, 600)
+    const routine = 'wanderwheel/run-discovery'
+    const publish = routine + '?publish=' + futureId
+    await call(publish, 'POST', {}, owner.token, 403)
+    let job = await call(routine + '?start=1', 'POST', {})
+    expect(job.tripIds).toContain(futureId)
+    for (let i = 0; i < 20 && job.status === 'success'; i++) job = await call(routine, 'POST', {})
+    expect(job.status).toBe('done')
+    expect(await call(publish, 'POST', {})).toEqual({ added: 2, updated: 0 })
+    const timeline = () =>
+      call('mobile/v1/trips/' + futureId + '/days/' + day.id, 'GET', undefined, owner.token)
+    const initial = await timeline()
+    expect(initial.timeline).toHaveLength(2)
+    await call(
+      'mobile/v1/trips/' + futureId + '/stops/' + initial.timeline[0].id,
+      'PATCH',
+      { note: 'Keep this stop' },
+      owner.token,
+      200,
+      '"1"',
+    )
+    for (const kind of ['stop', 'trail', 'event'] as const) {
+      await payload.create({
+        collection: 'discoveries',
+        data: {
+          title: 'Nearby ' + kind,
+          kind,
+          point: future.center,
+          timeZone: day.timeZone,
+          _status: 'published',
+          ...(kind === 'event'
+            ? { startsAt: '2099-06-17T00:00:00Z', endsAt: '2099-06-17T01:00:00Z' }
+            : {}),
+          ...(kind === 'trail' ? { difficulty: 'easy', distanceM: 4000, gainM: 12 } : {}),
+        },
+      })
+    }
+    await payload.jobs.queue({task:'enrichWanderwheelTrip',input:{tripId:futureId,publishPlan:true}})
+    expect((await call(routine,'POST',{})).status).toBe('success')
+    expect((await timeline()).timeline[1].name).toBe('Nearby trail')
+    expect(await call(publish, 'POST', {})).toEqual({ added: 0, updated: 0 })
+    expect((await timeline()).timeline).toMatchObject([
+      { note: 'Keep this stop', authorId: owner.user.id },
+      { name: 'Nearby trail', revision: 2, authorId: owner.user.id },
+      { name: 'Nearby event', status: 'planned', authorId: owner.user.id },
+    ])
+
+    // Simulate a previously generated destination-only trip, then run discovery
+    // again with the real road geometry. Both generated slots should move.
+    const oldTrip = await call(
+      'trips',
+      'POST',
+      { creator: owner.user.id, body: { ...body, originPoint: [-85.1, 42], days: [future] } },
+      admin.token,
+      201,
+    )
+    const repair = routine + '?publish=' + oldTrip.doc.id
+    expect(await call(repair, 'POST', {})).toEqual({ added: 3, updated: 0 })
+    const corrected = {
+      ...body,
+      originPoint: [-89, 42],
+      days: [future],
+      route: {
+        type: 'LineString',
+        coordinates: [
+          [-89, 42],
+          [-87, 44],
+          [-85, 42],
+        ],
+      },
+    }
+    await call('trips/' + oldTrip.doc.id, 'PATCH', { body: corrected })
+    await payload.create({
+      collection: 'discoveries',
+      data: {
+        title: 'Midway overlook',
+        kind: 'stop',
+        point: [-87, 44],
+        timeZone: day.timeZone,
+        _status: 'published',
+      },
+    })
+    expect(await call(repair, 'POST', {})).toEqual({ added: 0, updated: 2 })
+    const repaired = await call(
+      'mobile/v1/trips/' + oldTrip.doc.id + '/days/' + day.id,
+      'GET',
+      undefined,
+      owner.token,
+    )
+    expect(repaired.timeline[0]).toMatchObject({
+      name: 'Midway overlook',
+      point: [-87, 44],
+      revision: 2,
+    })
+    expect(await call(repair, 'POST', {})).toEqual({ added: 0, updated: 0 })
+
+    const labeled = await call('mobile/v1/trips/' + oldTrip.doc.id, 'GET', undefined, owner.token)
+    expect(labeled.planningDays[0].label).toBe('Day 1 via Midway overlook')
+    const remove = 'wanderwheel/admin/delete'
+    const selection = {
+      collection: 'stops',
+      ids: repaired.timeline.slice(0, 2).map((p: { id: string }) => p.id),
+    }
+    const linked = await call(
+      'mobile/v1/trips/' + oldTrip.doc.id + '/rides',
+      'POST',
+      {
+        clientId: randomUUID(),
+        dayId: day.id,
+        stopId: selection.ids[1],
+        name: 'Saved ride',
+        source: 'manual',
+        durationS: 1200,
+        distanceM: 3000,
+        startedAt: '2099-06-16T16:00:00Z',
+      },
+      owner.token,
+      201,
+    )
+    await call(remove, 'POST', selection, owner.token, 403)
+    await call(remove, 'POST', { collection: 'users', ids: [owner.user.id] }, admin.token, 400)
+    await call(remove, 'POST', { collection: 'stops', ids: [] }, admin.token, 400)
+    await call('stops/' + selection.ids[0], 'DELETE', undefined, admin.token, 403)
+    expect(await call(remove, 'POST', selection)).toEqual({ deleted: 2, failed: 0 })
+    const remaining = await call(
+      'mobile/v1/trips/' + oldTrip.doc.id + '/logbook',
+      'GET',
+      undefined,
+      owner.token,
+    )
+    expect(remaining.docs[0]).toMatchObject({ id: linked.id, name: 'Saved ride' })
+    expect(remaining.docs[0].stopId).toBeUndefined()
+    expect(await call(remove, 'POST', { collection: 'rides', ids: [linked.id] })).toEqual({
+      deleted: 1,
+      failed: 0,
+    })
+    const share = await payload.create({
+      collection: 'trip-shares',
+      data: {
+        creator: owner.user.id,
+        trip: trip.id,
+        body: { point: [-85, 42] },
+        revision: 1,
+        recipients: [admin.user.id],
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      },
+    })
+    expect((await call('trip-shares/' + share.id)).body).toBeUndefined()
+    expect(await call(remove, 'POST', { collection: 'trip-shares', ids: [share.id] })).toEqual({
+      deleted: 1,
+      failed: 0,
+    })
+    await setCached(payload, 'sample-delete', 'osm', true, 600)
+    expect(
+      (await call(remove, 'POST', { collection: 'wanderwheel-cache', clear: true })).deleted,
+    ).toBeGreaterThan(0)
+    expect((await payload.count({ collection: 'wanderwheel-cache' })).totalDocs).toBe(0)
 
     // Deleting a trip cascades to its journal entries and shares.
     const entry = {

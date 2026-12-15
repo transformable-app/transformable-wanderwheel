@@ -107,7 +107,8 @@ export async function generateStructuredJson<T>({
   }
 
   const candidate = data.candidates?.[0]
-  const partText = candidate?.content?.parts?.[0]?.text
+  const parts: {text?:string;thought?:boolean}[] = candidate?.content?.parts ?? []
+  const partText = parts.filter(part=>!part.thought && typeof part.text==='string').map(part=>part.text).join('')
   if (typeof partText !== 'string' || !partText.trim()) {
     throw new GeminiError('Gemini did not return text content.', 502)
   }

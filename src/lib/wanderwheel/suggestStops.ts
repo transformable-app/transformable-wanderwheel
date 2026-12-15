@@ -13,7 +13,7 @@ export type StopSuggestion = {
   discoveryId?: string
   placeId?: string
   name: string
-  kind: 'stop' | 'camp' | 'scenic' | 'food'
+  kind: 'stop' | 'camp' | 'scenic' | 'food' | 'utility'
   point: [number, number]
   summary?: string
   address?: string
@@ -38,7 +38,7 @@ export async function suggestStops({
 }: {
   trip: any
   dayId?: string
-  kind?: 'stop' | 'camp' | 'food' | 'scenic' | 'all'
+  kind?: 'stop' | 'camp' | 'food' | 'scenic' | 'utility' | 'all'
   query?: string
   limit?: number
   payload: BasePayload
@@ -62,12 +62,15 @@ export async function suggestStops({
   try {
     const catalogWhere: Where = {
       _status: { equals: 'published' },
+      point: { near: [...center, 50_000, 0].join(',') },
     }
     if (kind === 'camp') {
       catalogWhere.kind = { equals: 'camp' }
-    } else if (kind === 'stop') {
+    } else if (kind === 'stop' || kind === 'food') {
       catalogWhere.kind = { equals: 'stop' }
-    } else if (kind === 'all') {
+    } else if (kind === 'utility') {
+      catalogWhere.kind = { equals: 'utility' }
+    } else {
       catalogWhere.kind = { in: ['stop', 'camp'] }
     }
 
@@ -88,7 +91,8 @@ export async function suggestStops({
             source: 'catalog',
             discoveryId: String(d.id),
             name: d.title,
-            kind: d.kind === 'camp' ? 'camp' : 'stop',
+            kind:
+              d.kind === 'utility' ? 'utility' : d.kind === 'camp' ? 'camp' : 'stop',
             point: d.point,
             summary: d.summary || undefined,
             distanceFromCenterM: Math.round(distM),
@@ -100,9 +104,9 @@ export async function suggestStops({
     // Continue if catalog lookup encounters an issue
   }
 
-  // 2. If fewer than limit, supplement with Google Places
+  // 2. If fewer than limit, supplement with Google Places (utilities come from the OSM catalog only)
   const needed = maxItems - suggestions.length
-  if (needed > 0 && hasPlacesApiKey()) {
+  if (needed > 0 && kind !== 'utility' && hasPlacesApiKey()) {
     let placeSearchQuery = query?.trim()
     if (!placeSearchQuery) {
       if (kind === 'camp') placeSearchQuery = 'campground RV park'

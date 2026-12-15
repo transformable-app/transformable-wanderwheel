@@ -1,6 +1,14 @@
 import type { BasePayload } from 'payload'
 
-export type CacheKind = 'route' | 'places' | 'place-detail' | 'gemini' | 'osm'
+export type CacheKind =
+  | 'route'
+  | 'places'
+  | 'place-detail'
+  | 'gemini'
+  | 'osm'
+  | 'weather'
+  | 'ev'
+  | 'job'
 
 export async function getCached<T>(payload: BasePayload, cacheKey: string): Promise<T | null> {
   try {
@@ -15,7 +23,7 @@ export async function getCached<T>(payload: BasePayload, cacheKey: string): Prom
     })
     const doc = result.docs[0] as { payload?: unknown; expiresAt?: string } | undefined
     if (!doc) return null
-    if (doc.expiresAt && new Date(doc.expiresAt).getTime() <= Date.now()) {
+    if (!doc.expiresAt || !(Date.parse(doc.expiresAt) > Date.now())) {
       return null
     }
     return (doc.payload ?? null) as T | null
@@ -32,7 +40,7 @@ export async function setCached(
   ttlSeconds: number,
 ): Promise<void> {
   try {
-    const expiresAt = new Date(Date.now() + Math.max(1, ttlSeconds) * 1000).toISOString()
+    const expiresAt = new Date(Date.now() + Math.min(30*86400,Math.max(1,ttlSeconds)) * 1000).toISOString()
     const existing = await payload.find({
       collection: 'wanderwheel-cache' as any,
       where: {
@@ -67,6 +75,6 @@ export async function setCached(
       })
     }
   } catch {
-    // Silently continue if caching fails
+    payload.logger?.warn?.({msg:'Failed to save Wanderwheel cache entry',kind})
   }
 }

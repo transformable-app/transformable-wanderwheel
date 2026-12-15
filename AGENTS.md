@@ -1055,8 +1055,15 @@ export const myPlugin =
 ## Wanderwheel Trip Journals
 
 - `trips`, `stops`, `rides` and `trip-shares` (`src/collections/Wanderwheel.ts`) are private journals written by the mobile API (`src/endpoints/wanderwheel.ts`). The endpoint sets `req.context.wanderwheel = true` and writes through direct MongoDB compare-and-set on `revision` with `$inc`; generic Payload updates stay disabled for these collections. Do not re-enable collection-wide update/delete access.
-- `trips` is additionally admin-managed: users with the `Admin` role can read, create, edit and delete trips from the admin panel in every environment (`stops`, `rides` and `trip-shares` remain dev-only inspection).
+- `trips` is additionally admin-managed: users with the `Admin` role can read, create, edit and delete trips from the admin panel in every environment. Admins can inspect `stops`, `rides` and `trip-shares` and delete selected IDs via `/api/wanderwheel/admin/delete`. Keep generic writes disabled and share locations private.
 - Admin trip edits must bump `revision` (see `bumpTripRevision`) so mobile clients holding a stale `If-Match` revision get `412 REVISION_CONFLICT` instead of overwriting the change. Admin-created trips get auto-generated `requestKey`/`digest` idempotency fields, and deleting a trip cascades to its stops, rides and shares.
+
+### Wanderwheel Smart Services (routes, places, weather, fuel, enrichment)
+
+- The `wanderwheel-cache` collection is server-only (all access control returns false; helpers in `src/lib/wanderwheel/cache.ts`) with a MongoDB TTL index on `expiresAt`. Google-sourced data must expire within 30 days (Maps ToS); NREL/OSM/open data may cache up to 30 days.
+- Places API (New) calls (`src/lib/wanderwheel/places.ts`) always send strict Essentials/Pro `X-Goog-FieldMask` headers — never `*`, and never Enterprise fields in list calls. Gemini runs without Search Grounding on user-triggered requests; grounding is only allowed in the scheduled event-ingestion job.
+- Trip create/edit endpoints fire-and-forget an `enrichWanderwheelTrip` Payload job (deduped 6h per trip + day centers) that pre-warms route geometry, fuel-stop caches and upcoming-day trail/utility/event ingestion. All background tasks live in `src/jobs/` and are registered in `src/jobs/index.ts`.
+- EV charging projections use the free NREL AFDC API (`NREL_API_KEY`, optional); without a key the endpoint degrades to empty station lists rather than failing. Daily briefings combine Open-Meteo weather (free) with one batched Gemini call and fall back to deterministic copy when no `GEMINI_API_KEY` is set.
 
 ## Additional Context Files
 

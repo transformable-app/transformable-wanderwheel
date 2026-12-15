@@ -191,6 +191,9 @@ export interface Config {
       renderNarratedVideo: TaskRenderNarratedVideo;
       ingestWanderwheelEvents: TaskIngestWanderwheelEvents;
       ingestWanderwheelTrails: TaskIngestWanderwheelTrails;
+      ingestWanderwheelUtilities: TaskIngestWanderwheelUtilities;
+      ingestWanderwheelLodging: TaskIngestWanderwheelLodging;
+      enrichWanderwheelTrip: TaskEnrichWanderwheelTrip;
       schedulePublish: TaskSchedulePublish;
       inline: {
         input: unknown;
@@ -255,6 +258,16 @@ export interface Trip {
     | null;
   requestKey: string;
   digest: string;
+  planChat?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  slug?: string | null;
   members?:
     | {
         user: string | User;
@@ -5468,7 +5481,7 @@ export interface TripShare {
 export interface Discovery {
   id: string;
   title: string;
-  kind: 'stop' | 'trail' | 'camp' | 'event';
+  kind: 'stop' | 'trail' | 'camp' | 'event' | 'utility';
   summary?: string | null;
   /**
    * @minItems 2
@@ -5486,6 +5499,8 @@ export interface Discovery {
   difficulty?: ('easy' | 'moderate' | 'hard') | null;
   surface?: ('paved' | 'gravel' | 'dirt' | 'mixed') | null;
   trailTags?: ('scenic' | 'riverfront' | 'family' | 'loop' | 'shaded' | 'climbing' | 'bike' | 'hike')[] | null;
+  indoor?: boolean | null;
+  utilityTags?: ('restArea' | 'drinkingWater' | 'dumpStation')[] | null;
   distanceM?: number | null;
   gainM?: number | null;
   route?:
@@ -5517,7 +5532,7 @@ export interface Discovery {
 export interface WanderwheelCache {
   id: string;
   cacheKey: string;
-  kind: 'route' | 'places' | 'place-detail' | 'gemini' | 'osm';
+  kind: 'route' | 'places' | 'place-detail' | 'gemini' | 'osm' | 'weather' | 'ev' | 'job';
   payload:
     | {
         [k: string]: unknown;
@@ -6136,6 +6151,9 @@ export interface PayloadJob {
           | 'renderNarratedVideo'
           | 'ingestWanderwheelEvents'
           | 'ingestWanderwheelTrails'
+          | 'ingestWanderwheelUtilities'
+          | 'ingestWanderwheelLodging'
+          | 'enrichWanderwheelTrip'
           | 'schedulePublish';
         taskID: string;
         input?:
@@ -6183,6 +6201,9 @@ export interface PayloadJob {
         | 'renderNarratedVideo'
         | 'ingestWanderwheelEvents'
         | 'ingestWanderwheelTrails'
+        | 'ingestWanderwheelUtilities'
+        | 'ingestWanderwheelLodging'
+        | 'enrichWanderwheelTrip'
         | 'schedulePublish'
       )
     | null;
@@ -6394,6 +6415,8 @@ export interface TripsSelect<T extends boolean = true> {
   body?: T;
   requestKey?: T;
   digest?: T;
+  planChat?: T;
+  slug?: T;
   members?:
     | T
     | {
@@ -6473,6 +6496,8 @@ export interface DiscoveriesSelect<T extends boolean = true> {
   difficulty?: T;
   surface?: T;
   trailTags?: T;
+  indoor?: T;
+  utilityTags?: T;
   distanceM?: T;
   gainM?: T;
   route?: T;
@@ -10999,6 +11024,52 @@ export interface TaskIngestWanderwheelTrails {
     radiusKm?: number | null;
     timeZone?: string | null;
     maxTrails?: number | null;
+  };
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskIngestWanderwheelUtilities".
+ */
+export interface TaskIngestWanderwheelUtilities {
+  input: {
+    /**
+     * @minItems 2
+     * @maxItems 2
+     */
+    center: [number, number];
+    radiusKm?: number | null;
+    timeZone?: string | null;
+    maxItems?: number | null;
+  };
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskIngestWanderwheelLodging".
+ */
+export interface TaskIngestWanderwheelLodging {
+  input: {
+    /**
+     * @minItems 2
+     * @maxItems 2
+     */
+    center: [number, number];
+    radiusKm?: number | null;
+    timeZone?: string | null;
+    maxItems?: number | null;
+  };
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskEnrichWanderwheelTrip".
+ */
+export interface TaskEnrichWanderwheelTrip {
+  input: {
+    tripId: string;
+    dayId?: string | null;
+    publishPlan?: boolean | null;
   };
   output?: unknown;
 }

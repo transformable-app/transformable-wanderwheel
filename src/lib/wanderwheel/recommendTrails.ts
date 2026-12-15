@@ -76,6 +76,7 @@ export async function recommendTrails({
   const where: Where = {
     _status: { equals: 'published' },
     kind: { equals: 'trail' },
+    point: { near: [...center, 60_000, 0].join(',') },
   }
 
   if (parsed.difficulty !== 'any') {
@@ -96,10 +97,19 @@ export async function recommendTrails({
     const distFromCenter = Math.round(haversineM(center, doc.point as [number, number]))
     if (distFromCenter > 60_000) continue // max 60 km from day center
 
-    if (parsed.minDistanceM && doc.distanceM && doc.distanceM < parsed.minDistanceM) continue
-    if (parsed.maxDistanceM && doc.distanceM && doc.distanceM > parsed.maxDistanceM) continue
-    if (parsed.maxGainM && doc.gainM && doc.gainM > parsed.maxGainM) continue
-    if (parsed.surfaces?.length && doc.surface && !parsed.surfaces.includes(doc.surface)) continue
+    if (
+      parsed.minDistanceM &&
+      (typeof doc.distanceM !== 'number' || doc.distanceM < parsed.minDistanceM)
+    )
+      continue
+    if (
+      parsed.maxDistanceM &&
+      (typeof doc.distanceM !== 'number' || doc.distanceM > parsed.maxDistanceM)
+    )
+      continue
+    if (parsed.maxGainM !== undefined && (typeof doc.gainM !== 'number' || doc.gainM > parsed.maxGainM))
+      continue
+    if (parsed.surfaces?.length && (!doc.surface || !parsed.surfaces.includes(doc.surface))) continue
 
     filteredCandidates.push({
       id: String(doc.id),

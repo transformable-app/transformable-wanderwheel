@@ -1,0 +1,87 @@
+// @vitest-environment node
+import { beforeEach, expect, it, vi } from 'vitest'
+import { revisePlan, validatePlan, type PlanSnapshot } from '@/lib/wanderwheel/planChat'
+import { generateStructuredJson } from '@/lib/wanderwheel/gemini'
+vi.mock('@/lib/wanderwheel/gemini', () => ({ generateStructuredJson: vi.fn() }))
+const current: PlanSnapshot = {
+  body: {
+    title: 'Summer trip',
+    origin: 'Chicago',
+    originPoint: [-87.63, 41.89],
+    days: [
+      {
+        id: 'day-1',
+        date: '2026-06-16',
+        city: 'Chicago',
+        region: 'IL',
+        timeZone: 'America/Chicago',
+        center: [-87.63, 41.89],
+      },
+    ],
+    currentDayId: 'day-1',
+    plannedDistanceM: 1000,
+    traveledDistanceM: 500,
+    status: 'active',
+  },
+  stops: [
+    {
+      id: 'a'.repeat(24),
+      baseRevision: 1,
+      revision: 1,
+      body: {
+        dayId: 'day-1',
+        name: 'River trail',
+        kind: 'trail',
+        scheduledAt: '2026-06-16T18:00:00Z',
+      },
+    },
+  ],
+}
+beforeEach(() => vi.clearAllMocks())
+it('changes an existing stop schedule and preserves distance, progress and identities', async () => {
+  const { title, origin, originPoint, days } = current.body
+  vi.mocked(generateStructuredJson).mockResolvedValue({
+    reply: 'Moved the ride later.',
+    plan: {
+      title,
+      origin,
+      originPoint,
+      days,
+      stops: [
+        {
+          id: current.stops[0].id,
+          body: { ...current.stops[0].body, scheduledAt: '2026-06-16T20:00:00Z' },
+        },
+      ],
+    },
+  })
+  const result = await revisePlan('Ride later', current, [])
+  expect(result.snapshot?.body).toEqual(current.body)
+  expect(result.snapshot?.stops[0]).toEqual({
+    ...current.stops[0],
+    body: { ...current.stops[0].body, scheduledAt: '2026-06-16T20:00:00Z' },
+  })
+  expect(current.stops[0].body.scheduledAt).toBe('2026-06-16T18:00:00Z')
+  expect(vi.mocked(generateStructuredJson).mock.calls[0][0].useSearchGrounding).toBeUndefined()
+})
+it('can answer without writing a plan version', async () => {
+  vi.mocked(generateStructuredJson).mockResolvedValue({
+    reply: 'What time would you prefer?',
+    plan: null,
+  })
+  expect(await revisePlan('Make it later', current, [])).toEqual({
+    reply: 'What time would you prefer?',
+    snapshot: null,
+  })
+})
+it('rejects invented stop identities, progress edits, and dates outside the local day', () => {
+  const next = structuredClone(current)
+  next.stops[0].id = 'b'.repeat(24)
+  expect(() => validatePlan(next, current)).toThrow('PLAN_STOPS_PROTECTED')
+  next.stops = structuredClone(current.stops)
+  next.body.traveledDistanceM = 0
+  expect(() => validatePlan(next, current)).toThrow('PLAN_HISTORY_PROTECTED')
+  next.body = structuredClone(current.body)
+  next.stops[0].body.scheduledAt = '2026-06-17T18:00:00Z'
+  expect(() => validatePlan(next, current)).toThrow('DATE_OUTSIDE_DAY')
+})

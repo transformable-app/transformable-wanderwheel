@@ -288,21 +288,31 @@ describe('Wanderwheel directions endpoints', () => {
     const tripId = '507f1f77bcf86cd799439011'
     const storedTrips: Record<string, unknown>[] = []
     const updateOne = vi.fn(async () => ({ modifiedCount: 1 }))
+    // summary() backfills a slug for records created before slugs existed.
+    const findOneAndUpdate = vi.fn(async () => ({ slug: 'phl-to-chicago-' + tripId }))
     const user = { id: '507f1f77bcf86cd799439012', collection: 'users' }
 
     const createPayloadMock = {
       db: {
         collections: {
-          trips: { updateOne },
+          trips: { updateOne, findOneAndUpdate },
         },
       },
       logger: { error: vi.fn() },
       find: vi.fn(async () => ({ docs: [] })),
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        const doc = { id: tripId, ...data }
-        storedTrips.push(doc)
-        return doc
-      }),
+      create: vi.fn(
+        async ({
+          collection,
+          data,
+        }: {
+          collection?: string
+          data: Record<string, unknown>
+        }) => {
+          const doc = { id: tripId, ...data }
+          if (!collection || collection === 'trips') storedTrips.push(doc)
+          return doc
+        },
+      ),
     }
 
     const createReq = Object.assign(
@@ -388,7 +398,7 @@ describe('Wanderwheel directions endpoints', () => {
       context: {},
       user,
       payload: {
-        db: { collections: { trips: { updateOne } } },
+        db: { collections: { trips: { updateOne, findOneAndUpdate } } },
         logger: { error: vi.fn() },
         find: vi.fn(async () => ({ docs: [legacyTrip] })),
       },
@@ -405,8 +415,9 @@ describe('Wanderwheel directions endpoints', () => {
         [-126.453, 43.252],
       ],
     })
+    // The lazy backfill is a compare-and-set guarded by the trip revision.
     expect(updateOne).toHaveBeenCalledWith(
-      { _id: tripId, 'body.route': { $exists: false } },
+      { _id: tripId, revision: 3, 'body.route': { $exists: false } },
       { $set: { 'body.route': routeJson.route } },
     )
   })

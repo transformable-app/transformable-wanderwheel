@@ -1,3 +1,6 @@
+import { tripSlug } from '@/lib/wanderwheel/tripSlug'
+import { deleteJournalEntries } from './endpoints/deleteJournalEntries'
+import { runDiscovery } from './endpoints/runDiscovery'
 import { mobileEndpoints } from './endpoints/wanderwheel'
 import { wanderwheelCollections } from './collections/Wanderwheel'
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
@@ -77,12 +80,14 @@ const email =
 
 export default buildConfig({
   onInit: async (payload) => {
-    const where = { name: { equals: 'Customer' } }
-    if (!(await payload.count({ collection: 'roles', where })).totalDocs) {
-      try {
-        await payload.create({ collection: 'roles', data: { name: 'Customer' } })
-      } catch (error) {
-        if (!(await payload.count({ collection: 'roles', where })).totalDocs) throw error
+    for (const name of ['Customer', 'Wanderwheel Follower']) {
+      const where = { name: { equals: name } }
+      if (!(await payload.count({ collection: 'roles', where })).totalDocs) {
+        try {
+          await payload.create({ collection: 'roles', data: { name } })
+        } catch (error) {
+          if (!(await payload.count({ collection: 'roles', where })).totalDocs) throw error
+        }
       }
     }
   },
@@ -157,14 +162,39 @@ export default buildConfig({
       await mongo.collection('discoveries').createIndex({ point: '2dsphere' })
       for (const slug of ['trips', 'stops', 'rides'])
         await mongo.collection(slug).createIndex({ requestKey: 1 }, { unique: true })
+      // Index populated values before backfilling older journals. Concurrent boots
+      // only fill missing slugs and never modify the trip body or revision.
+      const trips = mongo.collection('trips')
+      await trips.createIndex(
+        { slug: 1 },
+        { unique: true, partialFilterExpression: { slug: { $type: 'string' } } },
+      )
+      for await (const trip of trips.find(
+        { slug: null },
+        { projection: { 'body.title': 1, requestKey: 1 } },
+      )) {
+        await trips.updateOne(
+          { _id: trip._id, slug: null },
+          { $set: { slug: tripSlug(trip.body?.title, trip.requestKey ?? String(trip._id)) } },
+        )
+      }
       for (const slug of ['stops', 'rides'])
         await mongo.collection(slug).createIndex({ trip: 1, dayId: 1, at: 1 })
       await mongo
         .collection('trip-shares')
         .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expireShares' })
-      await mongo
-        .collection('wanderwheel-cache')
-        .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expireWanderwheelCache' })
+      // Payload pluralizes this collection and may already have a plain date index.
+      const cache = mongo.collection('wanderwheel-caches')
+      const indexes = await cache.indexes().catch((error: {code?:number}) => {
+        if (error.code === 26) return []
+        throw error
+      })
+      const expiry = indexes.find(index => index.key.expiresAt === 1 && Object.keys(index.key).length === 1)
+      if (!expiry) await cache.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+      else if (expiry.expireAfterSeconds !== 0) await mongo.command({
+        collMod: cache.collectionName,
+        index: { name: expiry.name, expireAfterSeconds: 0 },
+      })
     },
     url: process.env.DATABASE_URL || '',
   }),
@@ -197,6 +227,8 @@ export default buildConfig({
     browseByFolder: false,
   },
   endpoints: [
+    deleteJournalEntries,
+    runDiscovery,
     ...mobileEndpoints,
     ...adminMigrationEndpoints,
     ...businessProfileEndpoints,

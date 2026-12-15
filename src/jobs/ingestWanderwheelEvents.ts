@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { getCached, setCached } from '@/lib/wanderwheel/cache'
 import { searchPlaces } from '@/lib/wanderwheel/geocode'
 import { generateStructuredJson, hasGeminiApiKey } from '@/lib/wanderwheel/gemini'
-import { point, zone } from '@/lib/wanderwheel/schema'
+import { routeDays, type RefinedDay } from '@/lib/wanderwheel/routeDays'
+import { haversineM } from '@/lib/wanderwheel/fuel'
+import { details, localDate, point, zone } from '@/lib/wanderwheel/schema'
 
 export type IngestEventsInput = {
   city?: string
@@ -24,17 +26,20 @@ const eventItemSchema = z.strictObject({
   startsAt: z.string(),
   endsAt: z.string(),
   venueOrAddress: z.string().trim().max(200).optional(),
-  sourceUrl: z.string().trim().max(500).optional(),
+  sourceUrl: z.url({ protocol: /^https?$/ }).max(500),
+  latitude: z.number().optional(),
+  longitude: z.number().optional(),
   attribution: z.string().trim().max(100).optional(),
 })
 
 const geminiEventsResponseSchema = z.strictObject({
-  events: z.array(eventItemSchema),
+  events: z.array(z.unknown()),
 })
 
 export async function runEventsIngestion(
   payload: BasePayload,
   input: IngestEventsInput = {},
+  routeDay?: RefinedDay,
 ): Promise<IngestEventsOutput> {
   if (!hasGeminiApiKey()) {
     payload.logger.warn({ msg: 'Skipping event ingestion: GEMINI_API_KEY is not configured.' })
@@ -50,6 +55,7 @@ export async function runEventsIngestion(
   const windowEnd = endDateObj.toISOString().slice(0, 10)
 
   type CityTarget = {
+    date?: string
     city: string
     region: string
     timeZone: string
@@ -58,10 +64,17 @@ export async function runEventsIngestion(
 
   const targets: CityTarget[] = []
 
-  if (input.city?.trim()) {
+  if (routeDay) {
+    targets.push({ ...routeDay, city: routeDay.viaName || routeDay.city })
+  } else if (input.city?.trim()) {
     const cityName = input.city.trim()
     const regionName = input.region?.trim() || ''
-    const matches = await searchPlaces(`${cityName}, ${regionName}`).catch(() => [])
+    const matches = await searchPlaces(cityName).catch(() => [])
+    matches.sort(
+      (a, b) =>
+        Number(b.region.toLowerCase() === regionName.toLowerCase()) -
+        Number(a.region.toLowerCase() === regionName.toLowerCase()),
+    )
     if (matches.length) {
       targets.push({
         city: matches[0].name,
@@ -75,23 +88,25 @@ export async function runEventsIngestion(
     try {
       const trips = await payload.find({
         collection: 'trips',
-        where: {
-          status: { in: ['planned', 'active'] },
-        },
+        depth: 0,
+        select: { body: true },
         limit: 50,
         pagination: false,
         overrideAccess: true,
       })
 
       const seen = new Set<string>()
-      for (const trip of trips.docs as any[]) {
-        const days = Array.isArray(trip.body?.days) ? trip.body.days : []
+      for (const trip of trips.docs) {
+        const parsed = details.safeParse(trip.body)
+        if (!parsed.success || !['planned', 'active'].includes(parsed.data.status)) continue
+        const days = routeDays(parsed.data)
         for (const d of days) {
           if (d.date >= today && d.date <= windowEnd && d.city && Array.isArray(d.center)) {
-            const key = `${d.city.toLowerCase()}:${(d.region || '').toLowerCase()}`
+            const key = [d.date, ...d.center].join(':')
             if (!seen.has(key)) {
               seen.add(key)
               targets.push({
+                date: d.date,
                 city: d.city,
                 region: d.region || '',
                 timeZone: d.timeZone || 'UTC',
@@ -112,11 +127,14 @@ export async function runEventsIngestion(
   const processedCities: string[] = []
 
   const weekNumber = Math.floor(Date.now() / (7 * 86400 * 1000))
-  const autoPublish = process.env.WANDERWHEEL_EVENTS_AUTO_PUBLISH === 'true'
+  const autoPublish = process.env.WANDERWHEEL_EVENTS_AUTO_PUBLISH !== 'false'
 
   for (const target of targets) {
-    const cityKey = `${target.city.toLowerCase()}-${target.region.toLowerCase()}`
-    const cacheKey = `events-ingest:${cityKey}:w${weekNumber}`
+    const cityKey = target.center.map((v) => v.toFixed(2)).join(',')
+    const location = target.date
+      ? `within 15 km of latitude ${target.center[1]}, longitude ${target.center[0]} on ${target.date} (${target.timeZone})`
+      : `in ${target.city}, ${target.region} between ${today} and ${windowEnd}`
+    const cacheKey = `events-ingest:v2:${cityKey}:${target.date ?? windowDays}:${autoPublish}:w${weekNumber}`
 
     const alreadyRun = await getCached<boolean>(payload, cacheKey)
     if (alreadyRun) continue
@@ -125,13 +143,14 @@ export async function runEventsIngestion(
 
     try {
       const prompt = [
-        `Find 3 to 5 real upcoming public festivals, events, concerts, farmer markets, fairs, or sporting events in ${target.city}, ${target.region} between ${today} and ${windowEnd}.`,
+        `Find 3 to 5 real upcoming public festivals, events, concerts, farmer markets, fairs, or sporting events ${location}. Return an empty events array if no sourced event matches. Never guess dates or venues.`,
         'For each event, return:',
         '- "title": concise name of the event',
         '- "summary": 1-2 sentence description',
         '- "startsAt": ISO 8601 start date and time',
         '- "endsAt": ISO 8601 end date and time',
         '- "venueOrAddress": venue name or street address',
+        '- "latitude" and "longitude": numeric venue coordinates. Use explicit UTC offsets for times.',
         '- "sourceUrl": link to official event page or ticketing',
         '- "attribution": name of the event organizer or publisher',
         'Output strictly valid JSON with an "events" array.',
@@ -145,32 +164,27 @@ export async function runEventsIngestion(
         useSearchGrounding: true,
       })
 
-      for (const ev of result.events) {
-        let startTime = Date.parse(ev.startsAt)
-        let endTime = Date.parse(ev.endsAt)
-
-        if (Number.isNaN(startTime)) startTime = Date.now() + 86400 * 1000
-        if (Number.isNaN(endTime) || endTime <= startTime) {
-          endTime = startTime + 3 * 3600 * 1000 // default 3 hour duration
-        }
-
+      let matched = 0
+      for (const item of result.events) {
+        const parsed = eventItemSchema.safeParse(item)
+        if (!parsed.success) continue
+        const ev = parsed.data
+        if (![ev.startsAt, ev.endsAt].every((t) => /T.*(Z|[+-]\d\d:\d\d)$/.test(t))) continue
+        const startTime = Date.parse(ev.startsAt),
+          endTime = Date.parse(ev.endsAt)
+        if (!(endTime > startTime)) continue
         const validStartsAt = new Date(startTime).toISOString()
         const validEndsAt = new Date(endTime).toISOString()
-
-        let eventPoint = target.center
-        if (ev.venueOrAddress?.trim()) {
-          const venueMatches = await searchPlaces(
-            `${ev.venueOrAddress}, ${target.city}, ${target.region}`,
-          ).catch(() => [])
-          if (venueMatches[0] && point.safeParse([venueMatches[0].longitude, venueMatches[0].latitude]).success) {
-            eventPoint = [venueMatches[0].longitude, venueMatches[0].latitude]
-          }
-        }
-
+        if (target.date && localDate(validStartsAt, target.timeZone) !== target.date) continue
+        const venue = point.safeParse([ev.longitude, ev.latitude])
+        if (target.date && !venue.success) continue
+        const eventPoint = venue.success ? venue.data : target.center
+        if (haversineM(eventPoint, target.center) > 15000) continue
+        matched++
         const normalizedTitle = ev.title.trim().toLowerCase().slice(0, 60)
         const dateKey = validStartsAt.slice(0, 10)
         const hash = createHash('sha256')
-          .update(`${normalizedTitle}:${dateKey}:${cityKey}`)
+          .update(`${normalizedTitle}:${dateKey}:${ev.sourceUrl}`)
           .digest('hex')
           .slice(0, 16)
         const externalId = `gemini-event-${hash}`
@@ -206,7 +220,13 @@ export async function runEventsIngestion(
         }
       }
 
-      await setCached(payload, cacheKey, 'gemini', true, 86400 * 7)
+      payload.logger.info({
+        msg: 'Event discovery completed',
+        date: target.date,
+        matched,
+        returned: result.events.length,
+      })
+      if (matched) await setCached(payload, cacheKey, 'gemini', true, 86400 * 7)
     } catch (err) {
       payload.logger.error({
         msg: `Failed to ingest events for ${target.city}, ${target.region}`,

@@ -15,6 +15,28 @@ describe('JournalMap step bounds and zoom calculation', () => {
   ]
   const origin = [-75.17, 39.95]
 
+  it.each([
+    [true, 0, 'Route'],
+    [true, 1, 'Nearby'],
+    [false, 0, 'Nearby'],
+  ] as const)('initializes planned=%s at index %i on %s', (planned, index, name) => {
+    const props = {
+      demo: false,
+      planned,
+      index,
+      days: defaultDays,
+      origin,
+      places: [],
+      visit: vi.fn(),
+      pick: vi.fn(),
+    }
+    const view = render(createElement(JournalMap, props))
+    expect(view.getByRole('tab', { name, selected: true })).toBeTruthy()
+    fireEvent.mouseDown(view.getByRole('tab', { name: 'Nearby' }), { button: 0 })
+    view.rerender(createElement(JournalMap, { ...props, route: defaultDays.map((d) => d.center) }))
+    expect(view.getByRole('tab', { name: 'Nearby', selected: true })).toBeTruthy()
+  })
+
   function getMapTileZoom(container: HTMLElement): number | null {
     const images = Array.from(container.querySelectorAll('image'))
     for (const img of images) {
@@ -25,7 +47,9 @@ describe('JournalMap step bounds and zoom calculation', () => {
     return null
   }
 
-  function getPinPercentages(container: HTMLElement): { left: number; top: number; title: string }[] {
+  function getPinPercentages(
+    container: HTMLElement,
+  ): { left: number; top: number; title: string }[] {
     const pins = Array.from(container.querySelectorAll<HTMLButtonElement>('button.pin'))
     return pins.map((pin) => ({
       title: pin.getAttribute('title') || '',
@@ -222,4 +246,33 @@ describe('JournalMap step bounds and zoom calculation', () => {
     const recentered = getMapTileZoom(container)!
     expect(recentered).toBe(initialZoom)
   })
+})
+
+it('toggles radar over Nearby and reports missing scans', async () => {
+  const request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(new Response(null, { status: 503 }))
+  const view = render(
+    createElement(JournalMap, {
+      demo: false,
+      days: [{ city: 'Chicago', center: [-87.6, 41.8] }],
+      index: 0,
+      origin: [-87, 41],
+      places: [],
+      visit: vi.fn(),
+      pick: vi.fn(),
+    }),
+  )
+  const toggle = view.getByRole('button', { name: 'Radar' })
+  expect(request).not.toHaveBeenCalled()
+  fireEvent.click(toggle)
+  expect(view.getByRole('tab', { name: 'Nearby', selected: true })).toBeTruthy()
+  expect(await view.findByText('Radar unavailable here')).toBeTruthy()
+  fireEvent.click(toggle)
+  expect(view.queryByText('Radar unavailable here')).toBeNull()
+  request.mockResolvedValueOnce(Response.json({ source: 'noaa', time: Date.now() }))
+  fireEvent.click(toggle)
+  await vi.waitFor(() =>
+    expect(view.container.querySelector('image[href*="exportImage"]')).toBeTruthy(),
+  )
 })

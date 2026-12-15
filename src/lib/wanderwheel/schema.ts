@@ -32,6 +32,7 @@ export const details = z
     title: name,
     origin: name,
     originPoint: point,
+    routeDetails: z.string().trim().max(4000).optional(),
     days: z.array(day).min(1).max(365),
     currentDayId: name,
     plannedDistanceM: meters,
@@ -47,7 +48,11 @@ export const details = z
   )
 export const tripPatch = z.strictObject(details.shape).omit({ days: true }).partial()
 const clientId = z.uuid()
-export const tripCreate = z.strictObject({ clientId, ...details.shape })
+export const tripCreate = z.strictObject({
+  clientId,
+  autoPlan: z.boolean().optional(),
+  ...details.shape,
+})
 const common = { name, dayId: name, note: z.string().max(4000).nullable().optional() }
 const instant = z.iso.datetime()
 export const stop = z
@@ -114,6 +119,8 @@ export const fuelStopsInput = z.strictObject({
   tankRangeM: z.number().int().min(80_000).max(1_600_000).optional(),
   reserveFraction: z.number().min(0.1).max(0.5).optional(),
   startingFuelFraction: z.number().min(0.15).max(1.0).optional(),
+  energyMode: z.enum(['gas', 'ev', 'hybrid']).default('gas'),
+  connectorTypes: z.array(z.enum(['NACS', 'CCS', 'J1772'])).max(3).optional(),
 })
 
 export type FuelStopsInput = z.infer<typeof fuelStopsInput>

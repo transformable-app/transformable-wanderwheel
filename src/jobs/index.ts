@@ -10,6 +10,9 @@ import {
 } from './videoNarration'
 import { ingestWanderwheelEventsTask } from './ingestWanderwheelEvents'
 import { ingestWanderwheelTrailsTask } from './ingestWanderwheelTrails'
+import { ingestWanderwheelUtilitiesTask } from './ingestWanderwheelUtilities'
+import { ingestWanderwheelLodgingTask } from './ingestWanderwheelLodging'
+import { enrichWanderwheelTripTask } from './enrichWanderwheelTrip'
 
 export const tasks = [
   syncBusinessProfilesTask,
@@ -23,4 +26,7 @@ export const tasks = [
   renderNarratedVideoTask,
   ingestWanderwheelEventsTask,
   ingestWanderwheelTrailsTask,
+  ingestWanderwheelUtilitiesTask,
+  ingestWanderwheelLodgingTask,
+  enrichWanderwheelTripTask,
 ]
