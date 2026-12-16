@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react
 import Link from 'next/link'
 import {
   ArrowUpRight,
+  Server,
+  Smartphone,
   Sun,
   CalendarDays,
   Compass,
@@ -1289,13 +1291,31 @@ export default function Journal({
               </div>
             </section>
           )}
+          <a
+            className="testflight-footer"
+            href="https://testflight.apple.com/join/1jJWwuYW"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span>
+              <strong className="journal-footer-title">
+                <Smartphone size={20} aria-hidden="true" />
+                Try Wanderwheel for iPhone
+              </strong>
+              <span>Join the TestFlight beta and start planning your next trip.</span>
+            </span>
+            <span>Join TestFlight →</span>
+          </a>
           <div className="hosting-footer">
             <div>
-              <h2>Host your own copy of Wanderwheel</h2>
+              <h2 className="journal-footer-title">
+                <Server size={20} aria-hidden="true" />
+                Host your own copy of Wanderwheel
+              </h2>
               <p>Plan your route and keep a trip journal with your travel crew.</p>
             </div>
             <Button asChild>
-              <a href="https://transformable.app" target="_blank" rel="noopener noreferrer">
+              <a href="https://transformable.app/wanderwheel" target="_blank" rel="noopener noreferrer">
                 Host with transformable.app
                 <ArrowUpRight size={18} aria-hidden="true" />
               </a>

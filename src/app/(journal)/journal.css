@@ -1017,6 +1017,73 @@ html[data-theme='dark'] body {
   border-top: 1px solid var(--rule);
   padding: 28px 0 40px;
 }
+.testflight-footer {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 0;
+  padding: 28px 0 40px;
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--rule));
+  border-radius: 18px;
+  color: var(--foreground);
+  text-decoration: none;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--primary) 17%, var(--hero)), var(--hero));
+  box-shadow: 0 10px 26px rgb(0 0 0 / 9%);
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.testflight-footer:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+  box-shadow: 0 14px 32px rgb(0 0 0 / 14%);
+}
+.testflight-footer > span:first-child {
+  display: grid;
+  gap: 5px;
+}
+.testflight-footer strong {
+  font-family: JournalDisplay, Georgia, serif;
+  font-size: 27px;
+  letter-spacing: -0.045em;
+  font-weight: 620;
+  line-height: 1.1;
+}
+.testflight-footer > span:first-child > span {
+  color: var(--dim);
+  font-family: JournalBody, sans-serif;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: inherit;
+}
+.testflight-footer > span:last-child {
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: hsl(var(--primary-foreground));
+  background: hsl(var(--primary));
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  font: inherit;
+  font-weight: 750;
+}
+.journal-footer-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .testflight-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 18px;
+    padding: 24px 0 calc(100px + env(safe-area-inset-bottom));
+  }
+  .testflight-footer strong {
+    font-size: 24px;
+  }
+}
 .hosting-footer p {
   margin: 6px 0 0;
   color: var(--dim);

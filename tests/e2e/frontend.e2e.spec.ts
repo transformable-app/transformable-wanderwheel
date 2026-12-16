@@ -128,7 +128,7 @@ test('trip banner opens plans and updates and remembers the journal theme', asyn
   const hosting = page
     .getByRole('contentinfo')
     .getByRole('link', { name: 'Host with transformable.app' })
-  await expect(hosting).toHaveAttribute('href', 'https://transformable.app')
+  await expect(hosting).toHaveAttribute('href', 'https://transformable.app/wanderwheel')
   await hosting.scrollIntoViewIfNeeded()
   await hosting.click({ trial: true })
   const banner = page.getByRole('complementary', { name: 'Trip start and updates' })

@@ -55,6 +55,15 @@ export async function Footer() {
         />
       )}
       <footer className="mt-auto border-t border-[#3d3520] bg-[#271d02] text-white">
+        <div className="container pt-6 md:hidden">
+          <a
+            href="https://transformable.app/"
+            className="flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-white/15"
+          >
+            <span aria-hidden="true">📱</span>
+            <span>Host with transformable.app</span>
+          </a>
+        </div>
         <div className="container py-8 gap-8 flex flex-col md:flex-row md:justify-between">
           <Link className="flex items-center justify-center md:justify-start" href="/">
             {footerData?.logo && typeof footerData.logo === 'object' ? (
