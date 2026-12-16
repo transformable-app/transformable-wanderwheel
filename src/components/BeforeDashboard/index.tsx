@@ -50,11 +50,14 @@ const BeforeDashboard: React.FC = async () => {
     <div className={baseClass} style={Object.keys(bannerStyle).length > 0 ? bannerStyle : undefined}>
       <Banner className={`${baseClass}__banner`} type="success">
         <h4>
-          Welcome to your CMS dashboard for{' '}
-          <a href={siteURL} target="_blank" rel="noopener noreferrer">
-            {siteURL}
+          Welcome to Wanderwheel{' '}
+          <a
+            href="https://github.com/transformable-app/transformable-wanderwheel"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            https://github.com/transformable-app/transformable-wanderwheel
           </a>
-          !
         </h4>
         {hasBannerExtra ? (
           <div className={`${baseClass}__banner-extra`}>

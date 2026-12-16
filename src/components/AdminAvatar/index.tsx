@@ -3,7 +3,7 @@
 import type { Media, User } from '@/payload-types'
 
 import { useAuth, useConfig } from '@payloadcms/ui'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, Github } from 'lucide-react'
 import React, { useEffect, useState } from 'react'
 
 const getAvatarLetter = (value?: string | null) => {
@@ -107,6 +107,11 @@ const AdminAvatar: React.FC = () => {
     event.stopPropagation()
     window.open(previewHomeURL, '_blank', 'noopener,noreferrer')
   }
+  const openGitHub = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    window.open('https://github.com/transformable-app/transformable-wanderwheel', '_blank', 'noopener,noreferrer')
+  }
 
   const avatar = imageURL ? (
     <span aria-label="Account" style={avatarBaseStyle}>
@@ -121,6 +126,17 @@ const AdminAvatar: React.FC = () => {
 
   return (
     <span style={avatarWrapperStyle}>
+      <a
+        aria-label="Open Wanderwheel on GitHub"
+        href="https://github.com/transformable-app/transformable-wanderwheel"
+        onClick={openGitHub}
+        rel="noopener noreferrer"
+        style={siteLinkStyle}
+        target="_blank"
+        title="Wanderwheel on GitHub"
+      >
+        <Github aria-hidden="true" size={16} strokeWidth={2} />
+      </a>
       <button
         aria-label={`Open live site: ${siteURL}`}
         onClick={openSite}

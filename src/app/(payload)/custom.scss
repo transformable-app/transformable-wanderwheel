@@ -4,3 +4,14 @@
   height: 24px;
   flex-shrink: 0;
 }
+
+// Payload constrains the home step to 18px while rendering its icon at 24px.
+// Give the home link and its clipping span enough room for the complete mark.
+.step-nav__home {
+  width: 24px !important;
+  min-width: 24px;
+}
+
+.step-nav__home > span {
+  width: 24px !important;
+}

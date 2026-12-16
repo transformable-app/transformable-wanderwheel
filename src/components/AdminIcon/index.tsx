@@ -40,6 +40,12 @@ const AdminIcon: React.FC<AdminIconProps> = async (props) => {
         alt=""
         className={iconClassName}
         height={24}
+        style={{
+          display: 'block',
+          width: 24,
+          height: 24,
+          objectFit: 'contain',
+        }}
         src={src}
         unoptimized
         width={24}
