@@ -32,6 +32,10 @@ import { renderHeadMarkup } from '@/utilities/renderHeadMarkup'
 import { skipDockerStaticGeneration } from '@/utilities/skipDockerStaticGeneration'
 import type { Design as DesignType, Footer as FooterType, Header as HeaderType } from '@/payload-types'
 
+// CMS pages depend on request cookies and headers for previews and authentication.
+// Keep Docker builds and runtime requests on the same rendering path.
+export const dynamic = 'force-dynamic'
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   await skipDockerStaticGeneration()
 
