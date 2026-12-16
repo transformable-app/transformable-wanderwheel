@@ -64,7 +64,7 @@ overrides:
   mongoose: '8.24.13'
   sharp: '0.35.6'
   'source-map-js': '1.2.2'
-  vite: '7.3.7'
+  vite: '7.3.8'
   happy-dom: '21.0.4'
   # Require the fixed version for all consumers; docs-reorder has a compatibility patch.
   zod: '4.6.6'
@@ -78,6 +78,7 @@ overrides:
   ajv@^8.0.0: 8.18.0
 
 minimumReleaseAgeExclude:
+  - vite@7.3.8
   - '@payloadcms/admin-bar'
   - '@payloadcms/db-mongodb'
   - '@payloadcms/email-nodemailer'
