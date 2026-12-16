@@ -159,3 +159,170 @@ html[data-theme='dark'],
 html[data-theme='light'] {
   opacity: initial;
 }
+
+/* Keep CMS Pages in the same warm, outdoorsy visual system as the journal at /. */
+@font-face {
+  font-family: JournalBody;
+  src: url(/journal/body.woff2);
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: JournalDisplay;
+  src: url(/journal/display.woff2);
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+body.wanderwheel-cms {
+  --font-domine: JournalDisplay, Georgia, serif;
+  --font-barlow: JournalBody, sans-serif;
+  --background: 42 65% 96%;
+  --foreground: 100 12% 19%;
+  --card: 60 100% 99%;
+  --card-foreground: 100 12% 19%;
+  --popover: 60 100% 99%;
+  --popover-foreground: 100 12% 19%;
+  --primary: 13 68% 39%;
+  --primary-foreground: 40 100% 98%;
+  --secondary: 35 51% 89%;
+  --secondary-foreground: 100 12% 19%;
+  --muted: 35 51% 89%;
+  --muted-foreground: 30 16% 34%;
+  --accent: 30 61% 88%;
+  --accent-foreground: 15 70% 33%;
+  --border: 36 26% 75%;
+  --input: 36 26% 75%;
+  --ring: 13 68% 39%;
+  --header-background: 13 68% 39%;
+  --header-foreground: 40 100% 98%;
+  --header-link: 40 100% 98%;
+  --header-link-hover: 30 61% 88%;
+  --header-accent: 23 84% 58%;
+  --block-surface: 35 51% 89%;
+  --block-surface-foreground: 100 12% 19%;
+  --block-card-background: 60 100% 99%;
+  --block-card-foreground: 100 12% 19%;
+  --block-accent: 13 68% 39%;
+  --block-accent-foreground: 40 100% 98%;
+  --block-border: 36 26% 75%;
+  background: #fcf8ee;
+  color: #2c352b;
+  font-family: JournalBody, sans-serif;
+}
+
+body.wanderwheel-cms .cms-page {
+  --paper: #fcf8ee;
+  --surface: #fffdf7;
+  --field: #fff;
+  --hover: #f5ebd9;
+  --hero: #ffdfab;
+  --selected: #a83f21;
+  --sun: #ef8039;
+  --rust: #a83f21;
+  --rule: #dfd6c4;
+  --dim: #716755;
+}
+
+body.wanderwheel-cms .cms-page :is(button, input, select, textarea) {
+  font-family: JournalBody, sans-serif;
+}
+
+body.wanderwheel-cms .cms-page :is(button, a[class*='bg-[#'], a[class*='bg-primary']) {
+  border-radius: 999px;
+}
+
+body.wanderwheel-cms .cms-page [class~='bg-white'],
+body.wanderwheel-cms .cms-page [class~='bg-card'],
+body.wanderwheel-cms .cms-page [class*='bg-[#fff'],
+body.wanderwheel-cms .cms-page [class*='bg-[#fef'] {
+  background-color: #fffdf7;
+}
+
+body.wanderwheel-cms .cms-page [class*='text-[#181612'],
+body.wanderwheel-cms .cms-page [class*='text-[#45352a'],
+body.wanderwheel-cms .cms-page [class*='text-[#5f5f59'] {
+  color: #2c352b;
+}
+
+body.wanderwheel-cms .cms-page [class*='border-[#c8c2b8'],
+body.wanderwheel-cms .cms-page [class*='border-[#f1a200'] {
+  border-color: #dfd6c4;
+}
+
+body.wanderwheel-cms .cms-page a[class*='bg-[#f1a200'] {
+  background-color: #a83f21;
+  border-color: #a83f21;
+  color: #fffdf7;
+}
+
+body.wanderwheel-cms [class~='bg-background'] {
+  background-color: #fcf8ee;
+}
+
+body.wanderwheel-cms .cms-page h1,
+body.wanderwheel-cms .cms-page h2,
+body.wanderwheel-cms .cms-page h3,
+body.wanderwheel-cms .cms-page h4,
+body.wanderwheel-cms .cms-page h5,
+body.wanderwheel-cms .cms-page h6 {
+  font-family: JournalDisplay, Georgia, serif;
+  letter-spacing: -0.035em;
+  color: #2c352b;
+}
+
+body.wanderwheel-cms footer {
+  border-color: #dfd6c4;
+  background: #2c352b;
+}
+
+[data-theme='dark'] body.wanderwheel-cms {
+  --background: 100 12% 12%;
+  --foreground: 42 65% 96%;
+  --card: 100 12% 16%;
+  --card-foreground: 42 65% 96%;
+  --popover: 100 12% 16%;
+  --popover-foreground: 42 65% 96%;
+  --secondary: 100 12% 22%;
+  --secondary-foreground: 42 65% 96%;
+  --muted: 100 12% 22%;
+  --muted-foreground: 36 20% 72%;
+  --accent: 13 40% 28%;
+  --accent-foreground: 42 65% 96%;
+  --border: 100 12% 28%;
+  --input: 100 12% 28%;
+  --block-surface: 100 12% 17%;
+  --block-surface-foreground: 42 65% 96%;
+  --block-card-background: 100 12% 16%;
+  --block-card-foreground: 42 65% 96%;
+  --block-border: 100 12% 28%;
+  background: #20271f;
+  color: #fcf8ee;
+}
+
+[data-theme='dark'] body.wanderwheel-cms [class~='bg-background'] {
+  background-color: #20271f;
+}
+
+[data-theme='dark'] body.wanderwheel-cms .cms-page h1,
+[data-theme='dark'] body.wanderwheel-cms .cms-page h2,
+[data-theme='dark'] body.wanderwheel-cms .cms-page h3,
+[data-theme='dark'] body.wanderwheel-cms .cms-page h4,
+[data-theme='dark'] body.wanderwheel-cms .cms-page h5,
+[data-theme='dark'] body.wanderwheel-cms .cms-page h6 {
+  color: #fcf8ee;
+}
+
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class~='bg-white'],
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class~='bg-card'],
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class*='bg-[#fff'],
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class*='bg-[#fef'] {
+  background-color: #293329;
+}
+
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class*='text-[#181612'],
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class*='text-[#45352a'],
+[data-theme='dark'] body.wanderwheel-cms .cms-page [class*='text-[#5f5f59'] {
+  color: #fcf8ee;
+}

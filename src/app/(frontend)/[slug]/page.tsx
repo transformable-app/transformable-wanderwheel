@@ -81,7 +81,7 @@ export default async function Page({ params: paramsPromise }: Args) {
     lastBlock.squareBottom === true
 
   return (
-    <article className={cn('pt-16', endsWithSquareBottomTestimonials ? 'pb-0' : 'pb-24')}>
+    <article className={cn('cms-page pt-16', endsWithSquareBottomTestimonials ? 'pb-0' : 'pb-24')}>
       <PageClient />
       {/* Allows redirects for valid pages too */}
       <PayloadRedirects disableNotFound url={url} />

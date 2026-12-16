@@ -104,7 +104,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {renderHeadMarkup(headerScripts)}
         <style id="design-settings" dangerouslySetInnerHTML={{ __html: designCSS }} />
       </head>
-      <body>
+      <body className="wanderwheel-cms">
         <React.Suspense fallback={null}>
           <DittofeedPageTracker settings={footerData?.dittofeedTracking} />
         </React.Suspense>
