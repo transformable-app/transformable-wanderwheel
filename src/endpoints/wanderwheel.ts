@@ -31,6 +31,8 @@ import { recommendTrails } from '@/lib/wanderwheel/recommendTrails'
 import { suggestRoute } from '@/lib/wanderwheel/suggestRoute'
 import { buildDayBriefing } from '@/lib/wanderwheel/briefing'
 import { hasNrelApiKey } from '@/lib/wanderwheel/evStops'
+import { fetchJellyfinNowPlaying, hasJellyfinConfigured } from '@/lib/wanderwheel/jellyfin'
+import { buildDemoSnapshot } from '@/lib/wanderwheel/demoTrip'
 import { getCached, setCached } from '@/lib/wanderwheel/cache'
 import { runEventsIngestion } from '@/jobs/ingestWanderwheelEvents'
 import * as s from '@/lib/wanderwheel/schema'
@@ -114,7 +116,7 @@ async function maybeQueueTripEnrichment(
   }
 }
 
-function capabilitiesSnapshot() {
+async function capabilitiesSnapshot(payload: PayloadRequest['payload']) {
   return {
     trips: true,
     rides: true,
@@ -124,6 +126,7 @@ function capabilitiesSnapshot() {
     fuelStops: hasGoogleMapsApiKey(),
     evChargers: hasNrelApiKey(),
     aiSuggestions: hasGeminiApiKey(),
+    jellyfin: await hasJellyfinConfigured(payload),
   }
 }
 
@@ -132,8 +135,12 @@ async function handle(req: PayloadRequest, action: string) {
   if (action === 'config')
     return json({
       apiVersion: '1',
-      capabilities: capabilitiesSnapshot(),
+      capabilities: await capabilitiesSnapshot(payload),
     })
+  if (action === 'demo') {
+    const snapshot = await buildDemoSnapshot(payload)
+    return json(snapshot)
+  }
   if (!user || user.collection !== 'users') fail(401, 'SIGN_IN_REQUIRED')
   if (action === 'me')
     return json({
@@ -141,8 +148,12 @@ async function handle(req: PayloadRequest, action: string) {
       email: user.email,
       name: (user as { name?: string | null }).name ?? null,
       roleNames: Array.isArray(user.roleNames) ? user.roleNames : [],
-      capabilities: capabilitiesSnapshot(),
+      capabilities: await capabilitiesSnapshot(payload),
     })
+  if (action === 'jellyfinNowPlaying') {
+    const nowPlaying = await fetchJellyfinNowPlaying(payload, req.signal)
+    return json({ nowPlaying })
+  }
   const uid = user.id
   const follower = user.roleNames?.includes('Wanderwheel Follower')
   if (
@@ -1255,6 +1266,7 @@ const base = '/trips/:trip'
 const shares = base + '/shares'
 const routes: [Endpoint['method'], string, string][] = [
   ['get', '/config', 'config'],
+  ['get', '/demo', 'demo'],
   ['get', '/me', 'me'],
   ['get', '/geocode', 'geocode'],
   ['post', '/directions', 'directions'],
@@ -1289,6 +1301,7 @@ const routes: [Endpoint['method'], string, string][] = [
   ['post', base + '/days/:day/suggest-trails', 'suggestTrails'],
   ['get', base + '/days/:day/briefing', 'briefing'],
   ['post', base + '/fuel-stops', 'fuelStops'],
+  ['get', '/jellyfin/now-playing', 'jellyfinNowPlaying'],
   ['post', shares, 'shareStart'],
   ['get', shares, 'shareList'],
   ['delete', shares + '/:key', 'shareEnd'],

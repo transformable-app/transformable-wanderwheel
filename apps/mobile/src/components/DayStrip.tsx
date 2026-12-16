@@ -17,6 +17,8 @@ type Props = {
 
 export function DayStrip({ days, selectedIndex, onSelect }: Props) {
   const { colors } = useTheme()
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
   return (
     <ScrollView
@@ -27,6 +29,7 @@ export function DayStrip({ days, selectedIndex, onSelect }: Props) {
     >
       {days.map((day, i) => {
         const active = i === selectedIndex
+        const isToday = day.date === today
         const d = new Date(day.date + 'T12:00:00Z')
         const weekday = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
         const dayNum = d.getUTCDate()
@@ -40,6 +43,7 @@ export function DayStrip({ days, selectedIndex, onSelect }: Props) {
             style={[
               styles.pill,
               active && { backgroundColor: colors.selected },
+              isToday && !active && { borderColor: colors.rust, borderWidth: 2 },
             ]}
           >
             <Text
@@ -58,6 +62,9 @@ export function DayStrip({ days, selectedIndex, onSelect }: Props) {
             >
               {dayNum}
             </Text>
+            {isToday && (
+              <Text style={[styles.today, { color: active ? '#ffffff' : colors.rust, fontFamily: fonts.body }]}>Today</Text>
+            )}
           </TouchableOpacity>
         )
       })}
@@ -90,6 +97,13 @@ const styles = StyleSheet.create({
   dayNum: {
     fontSize: 20,
     fontWeight: '800',
+    marginTop: 2,
+  },
+  today: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
     marginTop: 2,
   },
 })

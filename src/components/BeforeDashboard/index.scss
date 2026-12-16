@@ -50,31 +50,52 @@ $before-dashboard-orange-link-dark: #fb923c;
     opacity: 0.85;
   }
 
-  &__sync {
-    align-items: start;
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: base(0.75);
+  &__toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: base(0.5);
     margin-top: base(0.75);
-    width: 100%;
+    padding: base(0.625) base(0.75);
+    background: var(--theme-elevation-50);
+    border: 1px solid var(--theme-elevation-150);
+    border-radius: var(--style-radius-m);
   }
 
-  &__sync-button {
-    align-self: flex-start;
-    margin: 0;
-    max-width: 520px;
-    padding: 0;
+  &__toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: base(0.5);
 
-    /* Dashboard embed: no extra margin/padding; list view uses gutter + spacing below */
-    .sync-business-profiles-all {
-      margin: 0;
-      max-width: 100%;
-      padding-inline: 0;
-      width: max-content;
+    .btn {
+      margin-block: 0;
+    }
+  }
+
+  &__toolbar-status {
+    display: flex;
+    flex-direction: column;
+    gap: base(0.25);
+    padding-top: base(0.375);
+    border-top: 1px solid var(--theme-elevation-100);
+  }
+
+  &__toolbar-message {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    color: var(--theme-text);
+
+    &--muted {
+      color: var(--theme-elevation-600);
     }
 
-    .sync-business-profiles-all__button {
-      margin-bottom: 0 !important;
+    &--ok {
+      color: var(--theme-success-500);
+    }
+
+    &--failed {
+      color: var(--theme-error-500);
     }
   }
 }

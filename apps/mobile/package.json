@@ -4,6 +4,7 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
+    "generate:icons": "node scripts/generate-icons.mjs",
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",

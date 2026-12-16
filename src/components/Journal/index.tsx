@@ -39,8 +39,20 @@ import { JournalMap } from './Map'
 import { PlaceLookup, type PlaceValue } from './PlaceLookup'
 import { MediaUploadField } from './MediaUploadField'
 import demo from '../../../docs/wanderwheel-day.example.json'
+import bundledDemo from '@/lib/wanderwheel/demoSnapshot.json'
 import { instant } from '@/lib/wanderwheel/localTime'
+import { rebaseDemoSnapshot, type DemoSnapshot } from '@/lib/wanderwheel/demoTrip'
 const api = wanderwheel('')
+function approxDistKm(a: number[], b: number[]) {
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = toRad(b[1] - a[1])
+  const dLon = toRad(b[0] - a[0])
+  const lat1 = toRad(a[1])
+  const lat2 = toRad(b[1])
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+  return 2 * 6371 * Math.asin(Math.sqrt(h))
+}
 async function pages<T extends { docs: unknown[]; hasNextPage: boolean }>(
   read: (page: number) => Promise<T>,
 ) {
@@ -130,6 +142,10 @@ const suggestions: Item[] = [
 const miles = (n: number) => +(n / 1609.344).toFixed(1)
 const date = (s: string, opts: Intl.DateTimeFormatOptions) =>
   new Date(s + 'T12:00Z').toLocaleDateString('en-US', { ...opts, timeZone: 'UTC' })
+const localToday = (() => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+})()
 const clock = (at: string, zone: string) =>
   new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })
 const at = (p: Item) => p.startedAt || p.scheduledAt || p.visitedAt || p.startsAt || ''
@@ -174,12 +190,30 @@ function validatePlace(p: PlaceValue, label: string, needsRegionAndZone: boolean
 }
 const useWeather = createUseWeather({ useEffect, useLayoutEffect, useState })
 
-export default function Journal({ tripSlug }: { tripSlug?: string }) {
+export default function Journal({
+  tripSlug,
+  initialDemo,
+}: {
+  tripSlug?: string
+  initialDemo?: DemoSnapshot | null
+}) {
+  const effectiveDemo = rebaseDemoSnapshot(initialDemo ?? (bundledDemo as unknown as DemoSnapshot))
+  const baseTrip: Trip = effectiveDemo.trip ?? sample
+  const baseEntries: Item[] = (effectiveDemo.timeline as Item[] | undefined) ?? initial
+  const baseDiscoveries: Item[] | null =
+    (effectiveDemo.discoveries as Item[] | undefined) ?? null
+  const baseDays = baseTrip.planningDays ?? baseTrip.days
+  const initialDayIdx = Math.max(
+    0,
+    baseDays.findIndex((d) => d.id === baseTrip.currentDayId),
+  )
+  const demoStorageKey = `wanderwheel-demo-v1:${baseTrip.id}`
+
   const [checkingTrip, setCheckingTrip] = useState(Boolean(tripSlug))
-  const [trip, setTrip] = useState(sample),
-    [index, select] = useState(1),
-    [entries, save] = useState(initial),
-    [nearby, setNearby] = useState(suggestions)
+  const [trip, setTrip] = useState<Trip>(baseTrip),
+    [index, select] = useState(initialDayIdx),
+    [entries, save] = useState<Item[]>(baseEntries),
+    [nearby, setNearby] = useState<Item[]>(baseDiscoveries ?? suggestions)
   const [panel, show] = useState(''),
     [item, pick] = useState<Item>(),
     [uploadFiles, setUploadFiles] = useState<File[]>([]),
@@ -195,7 +229,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const creation = useRef<{ fingerprint: string; clientId: string } | null>(null)
   const [focused, setFocused] = useState<string>()
   const [totals, total] = useState(''),
-    [route, path] = useState<number[][]>()
+    [route, path] = useState<number[][] | undefined>(effectiveDemo.trip?.route?.coordinates)
   const [timer, startTimer] = useState<number>()
   const [seconds, tick] = useState(0)
   const [review, reviewRide] = useState(false)
@@ -240,7 +274,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const milesManualRef = useRef(false)
   const [version, refresh] = useState(0),
     seq = useRef(0)
-  const guest = trip.id === sample.id,
+  const guest = trip.id === baseTrip.id,
     planningDays = trip.planningDays ?? trip.days,
     day = planningDays[Math.min(index, planningDays.length - 1)],
     zone = day.timeZone
@@ -395,9 +429,10 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
       }
       if (!key) {
         if (followerId) {
-          setTrip(sample)
-          select(1)
-          save(initial)
+          setTrip(baseTrip)
+          select(initialDemo ? initialDayIdx : 1)
+          save(baseEntries)
+          path(initialDemo?.trip?.route?.coordinates)
           open('My trips')
         } else open('New trip')
         return
@@ -426,7 +461,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   )
   useEffect(() => {
     try {
-      const stored = localStorage.getItem('wanderwheel-demo-v1')
+      const stored = localStorage.getItem(demoStorageKey)
       if (stored) save(JSON.parse(stored))
     } catch {
       /* Storage may be disabled. */
@@ -449,7 +484,18 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   useEffect(() => {
     const n = ++seq.current
     if (guest) {
-      setNearby(index === 1 ? suggestions : [])
+      if (baseDiscoveries) {
+        const nearDay = baseDiscoveries
+          .filter((d) => Array.isArray(d.point) && d.point.length === 2)
+          .map((d) => ({ item: d, dist: approxDistKm(day.center, d.point!) }))
+          .filter((x) => x.dist <= 80)
+          .sort((a, b) => a.dist - b.dist)
+          .slice(0, 30)
+          .map((x) => x.item)
+        setNearby(nearDay.length ? nearDay : baseDiscoveries.slice(0, 20))
+      } else {
+        setNearby(index === 1 ? suggestions : [])
+      }
       return
     }
     const client = api.trip(trip.id)
@@ -483,7 +529,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
       : trip.planningDays?.[index]?.label
   const logged = entries
     .filter((p) => p.kind === 'ride' || (p.status === 'logged' && p.kind !== 'trail'))
-    .sort((a, b) => at(b).localeCompare(at(a)))
+    .sort((a, b) => at(a).localeCompare(at(b)))
   const filtered = nearby.filter(
     (p) =>
       filter === 'All' ||
@@ -525,7 +571,7 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
     if (panel !== 'Itinerary') show('')
   }
   function persist(next: Item[]) {
-    localStorage.setItem('wanderwheel-demo-v1', JSON.stringify(next))
+    localStorage.setItem(demoStorageKey, JSON.stringify(next))
     save(next)
   }
   function row(p: Item, scheduled = false) {
@@ -569,9 +615,10 @@ export default function Journal({ tripSlug }: { tripSlug?: string }) {
   const strip = (
     <div className="strip">
       {planningDays.map((d, i) => (
-        <button aria-pressed={i === index} key={d.id} onClick={() => visit(i)}>
+        <button className={d.date === localToday ? 'is-today' : undefined} aria-pressed={i === index} key={d.id} onClick={() => visit(i)}>
           <small>{date(d.date, { weekday: 'short' })}</small>
           {+d.date.slice(-2)}
+          {d.date === localToday && <em>Today</em>}
         </button>
       ))}
     </div>

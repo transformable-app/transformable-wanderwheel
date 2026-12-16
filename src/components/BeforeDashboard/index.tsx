@@ -6,9 +6,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import { resolvePublicSiteURL } from '@/utilities/resolvePublicSiteURL'
 import RichText from '@/components/RichText'
-import { ClearWanderwheelCache } from '@/components/Admin/DeleteJournalEntries'
-import { RunDiscoveryButton } from '@/components/Admin/RunDiscoveryButton'
-import { SyncBusinessProfilesAllButton } from '@/components/Admin/SyncBusinessProfilesAllButton'
+import { DashboardToolbar } from './DashboardToolbar'
 import './index.scss'
 
 const baseClass = 'before-dashboard'
@@ -64,13 +62,7 @@ const BeforeDashboard: React.FC = async () => {
           </div>
         ) : null}
       </Banner>
-      <RunDiscoveryButton />
-      <ClearWanderwheelCache />
-      <div className={`${baseClass}__sync`}>
-        <div className={`${baseClass}__sync-button`}>
-          <SyncBusinessProfilesAllButton />
-        </div>
-      </div>
+      <DashboardToolbar />
     </div>
   )
 }

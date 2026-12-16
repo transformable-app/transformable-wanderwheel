@@ -31,6 +31,7 @@ import { SeoReportRuns } from './collections/SeoReports/runs'
 import { SeoReportResults } from './collections/SeoReports/results'
 import { SeoOpportunities } from './collections/SeoReports/opportunities'
 import { SeoSettings } from './globals/SeoSettings'
+import { JellyfinSettings } from './globals/JellyfinSettings'
 import { Admin } from './Admin/config'
 import { embedWidget } from './components/Admin/Dashboard/EmbedWidget/config'
 import { Design } from './Design/config'
@@ -237,7 +238,7 @@ export default buildConfig({
     ...businessProfileEndpoints,
     ...dittofeedEndpoints,
   ],
-  globals: [Admin, Design, Header, Footer, IndexPages, MigrationTools, SeoSettings],
+  globals: [Admin, Design, Header, Footer, IndexPages, MigrationTools, SeoSettings, JellyfinSettings],
   plugins: [...plugins, activityLogPlugin],
   secret: process.env.PAYLOAD_SECRET,
   sharp,

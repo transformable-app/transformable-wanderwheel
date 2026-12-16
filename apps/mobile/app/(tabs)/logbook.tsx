@@ -31,6 +31,10 @@ export default function LogbookScreen() {
     if (filter === 'Trails') return item.kind === 'trail' || item.kind === 'ride'
     if (filter === 'Events') return item.kind === 'event'
     return item.kind === 'stop' || item.kind === 'camp'
+  }).sort((a, b) => {
+    const timestamp = (item: (typeof timeline)[number]) =>
+      item.startedAt || item.scheduledAt || item.visitedAt || ''
+    return timestamp(a).localeCompare(timestamp(b))
   })
 
   async function pickPhoto() {

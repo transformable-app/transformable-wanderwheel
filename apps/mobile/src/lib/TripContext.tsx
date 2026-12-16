@@ -15,6 +15,8 @@ import { CACHE_PREFIX, cacheKeys, cacheStorage } from '@/cache/cacheStorage'
 import { isTransientError } from '@/cache/network'
 import { offlineQueue } from '@/cache/offlineQueue'
 import { cities } from '@web/components/Journal/cities'
+import { rebaseDemoSnapshot, type DemoDiscovery, type DemoSnapshot } from '@web/lib/wanderwheel/demoTrip'
+import bundledDemoJson from '@web/lib/wanderwheel/demoSnapshot.json'
 import type { TimelineItem } from '@/components/TimelineEntry'
 
 export type PlaceMatch = {
@@ -50,16 +52,31 @@ type CachedDayPayload = {
   timeline: TimelineItem[]
 }
 
-const sampleDays: TripDay[] = cities.map(([city, region, tz, lng, lat], i) => ({
-  id: `day-${i + 1}`,
-  city,
-  region,
-  timeZone: `America/${tz}`,
-  center: [lng, lat],
-  date: `2026-06-${String(15 + i).padStart(2, '0')}`,
-}))
+const bundledDemo = rebaseDemoSnapshot(bundledDemoJson as unknown as DemoSnapshot)
+const bundledDemoDays = (bundledDemo.trip.planningDays ?? bundledDemo.trip.days) as TripDay[]
+const bundledDemoIdx = Math.max(
+  0,
+  bundledDemoDays.findIndex((d) => d.id === bundledDemo.trip.currentDayId),
+)
+const bundledDemoActiveDay = bundledDemoDays[bundledDemoIdx] ?? bundledDemoDays[0]
+const bundledDemoTimeline = (bundledDemo.timeline as TimelineItem[]).filter(
+  (item) => !bundledDemoActiveDay || !item.dayId || item.dayId === bundledDemoActiveDay.id,
+)
 
-const sampleTimeline: TimelineItem[] = [
+const sampleDays: TripDay[] = bundledDemoDays.length
+  ? bundledDemoDays
+  : cities.map(([city, region, tz, lng, lat], i) => ({
+      id: `day-${i + 1}`,
+      city,
+      region,
+      timeZone: `America/${tz}`,
+      center: [lng, lat],
+      date: `2026-06-${String(15 + i).padStart(2, '0')}`,
+    }))
+
+const sampleTimeline: TimelineItem[] = bundledDemoTimeline.length
+  ? bundledDemoTimeline
+  : [
   {
     id: 's1',
     name: 'The Loop',
@@ -85,6 +102,13 @@ const sampleTimeline: TimelineItem[] = [
   },
 ]
 
+export type Soundtrack = {
+  title: string
+  artist?: string
+  album?: string
+  source: 'apple_music' | 'jellyfin' | 'spotify'
+}
+
 export type StopCreateInput = {
   dayId: string
   name: string
@@ -96,6 +120,7 @@ export type StopCreateInput = {
   discoveryId?: string
   point?: [number, number]
   mediaIds?: string[]
+  soundtrack?: Soundtrack
 }
 
 export type StopPatchInput = {
@@ -104,6 +129,7 @@ export type StopPatchInput = {
   visitedAt?: string
   note?: string
   mediaIds?: string[]
+  soundtrack?: Soundtrack
 }
 
 export type RideCreateInput = {
@@ -167,6 +193,7 @@ type TripContextValue = {
   dayIndex: number
   setDayIndex: (i: number) => void
   timeline: TimelineItem[]
+  demoDiscoveries: DemoDiscovery[]
   isDemo: boolean
   isOffline: boolean
   isFromCache: boolean
@@ -184,6 +211,7 @@ type TripContextValue = {
   clearCache: () => Promise<void>
   createStop: (body: StopCreateInput) => Promise<void>
   updateStop: (id: string, patch: StopPatchInput, revision: number) => Promise<void>
+  checkInStop: (id: string, revision: number, soundtrack?: Soundtrack) => Promise<void>
   deleteStop: (id: string, revision: number) => Promise<void>
   createRide: (body: RideCreateInput) => Promise<void>
   updateRide: (id: string, patch: RidePatchInput, revision: number) => Promise<void>
@@ -207,6 +235,7 @@ const TripContext = createContext<TripContextValue>({
   dayIndex: 1,
   setDayIndex: () => {},
   timeline: sampleTimeline,
+  demoDiscoveries: [],
   isDemo: true,
   isOffline: false,
   isFromCache: false,
@@ -224,6 +253,7 @@ const TripContext = createContext<TripContextValue>({
   clearCache: async () => {},
   createStop: async () => {},
   updateStop: async () => {},
+  checkInStop: async () => {},
   deleteStop: async () => {},
   createRide: async () => {},
   updateRide: async () => {},
@@ -253,6 +283,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const [routeDetails, setRouteDetails] = useState<string | undefined>(undefined)
   const [dayIndex, setDayIndexState] = useState(1)
   const [timeline, setTimeline] = useState<TimelineItem[]>(sampleTimeline)
+  const [demoDiscoveries, setDemoDiscoveries] = useState<DemoDiscovery[]>([])
   const [isDemo, setIsDemo] = useState(true)
   const [isOffline, setIsOffline] = useState(false)
   const [isFromCache, setIsFromCache] = useState(false)
@@ -261,32 +292,51 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
 
   const dayCacheRef = useRef<Map<string, TimelineItem[]>>(new Map())
+  const demoTimelineRef = useRef<TimelineItem[] | null>(null)
   const dayIndexRef = useRef(dayIndex)
   dayIndexRef.current = dayIndex
   const tripIdRef = useRef<string | null>(tripId)
   tripIdRef.current = tripId
 
-  const resetDemo = useCallback(() => {
+  const applyDemoSnapshot = useCallback((snap: DemoSnapshot) => {
+    const snapDays = (snap.trip.planningDays ?? snap.trip.days) as TripDay[]
+    const idx = Math.max(
+      0,
+      snapDays.findIndex((d) => d.id === snap.trip.currentDayId),
+    )
+    const activeDay = snapDays[idx] ?? snapDays[0]
+    const allTimeline = snap.timeline as TimelineItem[]
+    demoTimelineRef.current = allTimeline
+
     setTripId(null)
     setTrips([])
-    setTitle('Coast to Coast')
-    setOrigin([-75.17, 39.95])
-    setDays(sampleDays)
-    setRoute(undefined)
-    setRevision(1)
-    setMyRole(null)
-    setStatus('planned')
-    setPlannedDistanceM(0)
-    setTraveledDistanceM(0)
-    setRouteDetails(undefined)
-    setDayIndexState(1)
-    setTimeline(sampleTimeline)
+    setTitle(snap.trip.title)
+    setOrigin(snap.trip.originPoint)
+    setDays(snapDays)
+    setRoute(snap.trip.route?.coordinates)
+    setRevision(snap.trip.revision ?? 1)
+    setMyRole('owner')
+    setStatus(snap.trip.status)
+    setPlannedDistanceM(snap.trip.plannedDistanceM)
+    setTraveledDistanceM(snap.trip.traveledDistanceM)
+    setRouteDetails(snap.trip.routeDetails)
+    setDayIndexState(idx)
+    setTimeline(
+      activeDay
+        ? allTimeline.filter((item) => !item.dayId || item.dayId === activeDay.id)
+        : allTimeline,
+    )
+    setDemoDiscoveries(snap.discoveries ?? [])
     setIsDemo(true)
     setIsOffline(false)
     setIsFromCache(false)
     setLastSyncedAt(null)
     dayCacheRef.current.clear()
   }, [])
+
+  const resetDemo = useCallback(() => {
+    applyDemoSnapshot(bundledDemo)
+  }, [applyDemoSnapshot])
 
   // Track offline status from ServerProvider reachability
   useEffect(() => {
@@ -361,6 +411,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
             fallbackShareId = shareId
           }
           await client.trip(item.tripId).send(shareId, item.payload)
+        } else if (item.kind === 'stop_checkin') {
+          await client.trip(item.tripId).editStop(item.stopId, item.payload, item.revision)
+        } else if (item.kind === 'stop_create') {
+          await client.trip(item.tripId).stop(item.payload as unknown as StopCreateInput)
         }
       })
     },
@@ -401,6 +455,23 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     if (!session || !token || !serverOrigin || isDemoMode || !cacheScope) {
+      if (serverOrigin) {
+        const demoCacheKey = `${CACHE_PREFIX}demo:${serverOrigin}`
+        const cached = await cacheStorage.get<DemoSnapshot>(demoCacheKey).catch(() => null)
+        if (cached?.value) {
+          applyDemoSnapshot(cached.value)
+        }
+        try {
+          const snap = await createApiClient(serverOrigin).demo()
+          if (snap) {
+            await cacheStorage.set(demoCacheKey, snap).catch(() => {})
+            applyDemoSnapshot(snap)
+            return
+          }
+        } catch {
+          if (cached?.value) return
+        }
+      }
       resetDemo()
       return
     }
@@ -495,6 +566,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     serverOrigin,
     isDemoMode,
     cacheScope,
+    applyDemoSnapshot,
     resetDemo,
     flushPendingQueue,
     prefetchOtherDays,
@@ -504,7 +576,18 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     (nextIndex: number) => {
       setDayIndexState(nextIndex)
       if (isDemo) {
-        setTimeline(nextIndex === 1 ? sampleTimeline : [])
+        if (demoTimelineRef.current) {
+          const targetDay = days[nextIndex]
+          setTimeline(
+            targetDay
+              ? demoTimelineRef.current.filter(
+                  (item) => !item.dayId || item.dayId === targetDay.id,
+                )
+              : demoTimelineRef.current,
+          )
+        } else {
+          setTimeline(nextIndex === 1 ? sampleTimeline : [])
+        }
         return
       }
       if (!cacheScope || !tripId) return
@@ -623,6 +706,47 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       await refresh()
     },
     [isDemo, tripId, getClient, refresh],
+  )
+
+  const checkInStop = useCallback(
+    async (id: string, rev: number, soundtrack?: Soundtrack) => {
+      const visitedAt = new Date().toISOString()
+      const patch: StopPatchInput = {
+        visitedAt,
+        ...(soundtrack ? { soundtrack } : {}),
+      }
+      if (isDemo) {
+        await updateStop(id, patch, rev)
+        return
+      }
+      if (!tripId) throw new Error('No active trip selected.')
+      // Optimistically mark logged in timeline
+      setTimeline((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? { ...item, visitedAt, status: 'logged', revision: (item.revision ?? rev) + 1 }
+            : item,
+        ),
+      )
+      try {
+        await getClient().trip(tripId).editStop(id, patch, rev)
+        await refresh()
+      } catch (err) {
+        if (isTransientError(err) && cacheScope) {
+          await offlineQueue.enqueue(cacheScope, {
+            kind: 'stop_checkin',
+            tripId,
+            stopId: id,
+            revision: rev,
+            payload: { visitedAt, ...(soundtrack ? { soundtrack } : {}) },
+          })
+          setIsOffline(true)
+          return
+        }
+        throw err
+      }
+    },
+    [isDemo, tripId, cacheScope, updateStop, getClient, refresh],
   )
 
   const deleteStop = useCallback(
@@ -841,6 +965,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         dayIndex,
         setDayIndex,
         timeline,
+        demoDiscoveries,
         isDemo,
         isOffline,
         isFromCache,
@@ -858,6 +983,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         clearCache,
         createStop,
         updateStop,
+        checkInStop,
         deleteStop,
         createRide,
         updateRide,

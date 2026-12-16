@@ -1,0 +1,1457 @@
+{
+  "trip": {
+    "id": "6b21c6dc652c47db53629592",
+    "slug": "philadelphia-to-tacoma-941e0f5db0706eb6",
+    "title": "Philadelphia to Tacoma",
+    "origin": "Philadelphia, Pennsylvania",
+    "originPoint": [
+      -75.16362,
+      39.95238
+    ],
+    "routeDetails": "Stay in Pittsburgh, Chicago and bike rivefront, van camp in Yellowstone",
+    "days": [
+      {
+        "id": "day-1",
+        "date": "2027-04-03",
+        "city": "Pittsburgh",
+        "region": "Pennsylvania",
+        "timeZone": "America/New_York",
+        "center": [
+          -79.99589,
+          40.44062
+        ]
+      },
+      {
+        "id": "day-2",
+        "date": "2027-04-04",
+        "city": "Chicago",
+        "region": "Illinois",
+        "timeZone": "America/Chicago",
+        "center": [
+          -87.65005,
+          41.85003
+        ]
+      },
+      {
+        "id": "day-3",
+        "date": "2027-04-05",
+        "city": "Fargo",
+        "region": "North Dakota",
+        "timeZone": "America/Chicago",
+        "center": [
+          -96.7898,
+          46.87719
+        ]
+      },
+      {
+        "id": "day-4",
+        "date": "2027-04-06",
+        "city": "Yellowstone National Park",
+        "region": "Wyoming",
+        "timeZone": "America/Denver",
+        "center": [
+          -110.58846,
+          44.42796
+        ]
+      },
+      {
+        "id": "day-5",
+        "date": "2027-04-07",
+        "city": "Yellowstone National Park",
+        "region": "Wyoming",
+        "timeZone": "America/Denver",
+        "center": [
+          -110.58846,
+          44.42796
+        ]
+      },
+      {
+        "id": "day-6",
+        "date": "2027-04-08",
+        "city": "Missoula",
+        "region": "Montana",
+        "timeZone": "America/Denver",
+        "center": [
+          -113.994,
+          46.87215
+        ]
+      },
+      {
+        "id": "day-7",
+        "date": "2027-04-09",
+        "city": "Spokane",
+        "region": "Washington",
+        "timeZone": "America/Los_Angeles",
+        "center": [
+          -117.42908,
+          47.65966
+        ]
+      },
+      {
+        "id": "day-8",
+        "date": "2027-04-10",
+        "city": "Tacoma",
+        "region": "Washington",
+        "timeZone": "America/Los_Angeles",
+        "center": [
+          -122.44429,
+          47.25288
+        ]
+      }
+    ],
+    "currentDayId": "day-1",
+    "plannedDistanceM": 4999323,
+    "traveledDistanceM": 0,
+    "status": "planned",
+    "route": {
+      "type": "LineString",
+      "coordinates": [
+        [
+          -75.16368,
+          39.95161
+        ],
+        [
+          -75.23886,
+          40.03161
+        ],
+        [
+          -75.38783,
+          40.0814
+        ],
+        [
+          -75.63598,
+          40.06521
+        ],
+        [
+          -75.79128,
+          40.13166
+        ],
+        [
+          -76.10363,
+          40.22552
+        ],
+        [
+          -76.4374,
+          40.22985
+        ],
+        [
+          -76.92069,
+          40.19669
+        ],
+        [
+          -77.21241,
+          40.21422
+        ],
+        [
+          -77.61844,
+          40.1563
+        ],
+        [
+          -77.97316,
+          40.04277
+        ],
+        [
+          -78.32174,
+          39.99176
+        ],
+        [
+          -78.57961,
+          40.02557
+        ],
+        [
+          -78.73054,
+          39.98121
+        ],
+        [
+          -79.05129,
+          40.00364
+        ],
+        [
+          -79.33937,
+          40.11744
+        ],
+        [
+          -79.64233,
+          40.256
+        ],
+        [
+          -79.68487,
+          40.38899
+        ],
+        [
+          -79.84748,
+          40.44553
+        ],
+        [
+          -79.99803,
+          40.45714
+        ],
+        [
+          -80.08442,
+          40.55785
+        ],
+        [
+          -80.13256,
+          40.71395
+        ],
+        [
+          -80.24994,
+          40.78661
+        ],
+        [
+          -80.70405,
+          41.00767
+        ],
+        [
+          -80.90695,
+          41.16414
+        ],
+        [
+          -80.9968,
+          41.24133
+        ],
+        [
+          -81.184,
+          41.2437
+        ],
+        [
+          -81.55799,
+          41.25534
+        ],
+        [
+          -81.81023,
+          41.33099
+        ],
+        [
+          -82.26214,
+          41.37575
+        ],
+        [
+          -82.69367,
+          41.33571
+        ],
+        [
+          -83.00144,
+          41.37944
+        ],
+        [
+          -83.60299,
+          41.57821
+        ],
+        [
+          -84.1882,
+          41.591
+        ],
+        [
+          -84.8143,
+          41.62879
+        ],
+        [
+          -85.03358,
+          41.74781
+        ],
+        [
+          -85.34231,
+          41.74889
+        ],
+        [
+          -85.93705,
+          41.73031
+        ],
+        [
+          -86.45092,
+          41.75504
+        ],
+        [
+          -86.86656,
+          41.59836
+        ],
+        [
+          -87.20423,
+          41.58582
+        ],
+        [
+          -87.47424,
+          41.61098
+        ],
+        [
+          -87.64383,
+          41.85524
+        ],
+        [
+          -87.81858,
+          41.98357
+        ],
+        [
+          -88.15418,
+          42.06671
+        ],
+        [
+          -88.91952,
+          42.24105
+        ],
+        [
+          -88.96579,
+          42.36894
+        ],
+        [
+          -88.9878,
+          42.5042
+        ],
+        [
+          -89.00441,
+          42.79914
+        ],
+        [
+          -89.1706,
+          43.00005
+        ],
+        [
+          -89.27187,
+          43.03825
+        ],
+        [
+          -89.31259,
+          43.16552
+        ],
+        [
+          -89.45955,
+          43.35806
+        ],
+        [
+          -89.53364,
+          43.52146
+        ],
+        [
+          -89.80486,
+          43.58254
+        ],
+        [
+          -89.88014,
+          43.70974
+        ],
+        [
+          -90.30791,
+          43.94144
+        ],
+        [
+          -90.52385,
+          44.07745
+        ],
+        [
+          -90.65837,
+          44.2038
+        ],
+        [
+          -91.08568,
+          44.45345
+        ],
+        [
+          -91.38478,
+          44.74994
+        ],
+        [
+          -91.81802,
+          44.90551
+        ],
+        [
+          -92.34761,
+          44.93822
+        ],
+        [
+          -92.64721,
+          44.96373
+        ],
+        [
+          -92.84288,
+          44.94878
+        ],
+        [
+          -92.96048,
+          44.9881
+        ],
+        [
+          -93.15121,
+          45.06062
+        ],
+        [
+          -93.43189,
+          45.0898
+        ],
+        [
+          -93.69291,
+          45.25243
+        ],
+        [
+          -94.0922,
+          45.42858
+        ],
+        [
+          -94.3199,
+          45.54124
+        ],
+        [
+          -94.55253,
+          45.61946
+        ],
+        [
+          -95.10671,
+          45.80605
+        ],
+        [
+          -95.49035,
+          45.88136
+        ],
+        [
+          -95.68919,
+          45.98561
+        ],
+        [
+          -96.10125,
+          46.26811
+        ],
+        [
+          -96.40982,
+          46.67572
+        ],
+        [
+          -96.69644,
+          46.84734
+        ],
+        [
+          -96.95742,
+          46.87774
+        ],
+        [
+          -97.37872,
+          46.87592
+        ],
+        [
+          -97.8158,
+          46.92016
+        ],
+        [
+          -98.25432,
+          46.9069
+        ],
+        [
+          -99.62434,
+          46.87944
+        ],
+        [
+          -100.8221,
+          46.82589
+        ],
+        [
+          -101.55842,
+          46.86158
+        ],
+        [
+          -102.21324,
+          46.85237
+        ],
+        [
+          -103.29488,
+          46.89637
+        ],
+        [
+          -103.63403,
+          46.9497
+        ],
+        [
+          -104.03512,
+          46.93221
+        ],
+        [
+          -104.53239,
+          47.08992
+        ],
+        [
+          -104.7151,
+          47.12234
+        ],
+        [
+          -104.82017,
+          47.02783
+        ],
+        [
+          -105.1321,
+          46.83979
+        ],
+        [
+          -105.49154,
+          46.65774
+        ],
+        [
+          -105.71931,
+          46.48534
+        ],
+        [
+          -105.94861,
+          46.33938
+        ],
+        [
+          -106.21497,
+          46.27162
+        ],
+        [
+          -106.74094,
+          46.25471
+        ],
+        [
+          -107.17996,
+          46.26194
+        ],
+        [
+          -107.35985,
+          46.16526
+        ],
+        [
+          -107.8197,
+          46.02605
+        ],
+        [
+          -108.24066,
+          45.91207
+        ],
+        [
+          -108.71882,
+          45.67889
+        ],
+        [
+          -109.01259,
+          45.6113
+        ],
+        [
+          -109.3082,
+          45.65805
+        ],
+        [
+          -109.71049,
+          45.73453
+        ],
+        [
+          -109.84142,
+          45.79733
+        ],
+        [
+          -110.00429,
+          45.81282
+        ],
+        [
+          -110.28802,
+          45.69412
+        ],
+        [
+          -110.51885,
+          45.67247
+        ],
+        [
+          -110.57541,
+          45.636
+        ],
+        [
+          -110.66827,
+          45.41965
+        ],
+        [
+          -110.83618,
+          45.29472
+        ],
+        [
+          -110.88734,
+          45.18172
+        ],
+        [
+          -110.70599,
+          45.02809
+        ],
+        [
+          -110.68821,
+          44.96486
+        ],
+        [
+          -110.57888,
+          44.95581
+        ],
+        [
+          -110.44693,
+          44.93995
+        ],
+        [
+          -110.39559,
+          44.86429
+        ],
+        [
+          -110.48194,
+          44.75361
+        ],
+        [
+          -110.47077,
+          44.66886
+        ],
+        [
+          -110.38486,
+          44.58861
+        ],
+        [
+          -110.42408,
+          44.49254
+        ],
+        [
+          -110.54215,
+          44.47757
+        ],
+        [
+          -110.56728,
+          44.4433
+        ],
+        [
+          -110.48161,
+          44.4602
+        ],
+        [
+          -110.43253,
+          44.53626
+        ],
+        [
+          -110.3854,
+          44.58986
+        ],
+        [
+          -110.43276,
+          44.62678
+        ],
+        [
+          -110.50358,
+          44.70752
+        ],
+        [
+          -110.45573,
+          44.78152
+        ],
+        [
+          -110.40049,
+          44.90673
+        ],
+        [
+          -110.50855,
+          44.95554
+        ],
+        [
+          -110.64458,
+          44.94564
+        ],
+        [
+          -110.78366,
+          45.10469
+        ],
+        [
+          -110.88414,
+          45.1794
+        ],
+        [
+          -110.84322,
+          45.28735
+        ],
+        [
+          -110.67699,
+          45.41904
+        ],
+        [
+          -110.5791,
+          45.61706
+        ],
+        [
+          -110.65926,
+          45.66123
+        ],
+        [
+          -110.74157,
+          45.6622
+        ],
+        [
+          -110.91392,
+          45.63956
+        ],
+        [
+          -111.21128,
+          45.79256
+        ],
+        [
+          -111.4585,
+          45.88868
+        ],
+        [
+          -111.72774,
+          45.91493
+        ],
+        [
+          -111.99168,
+          45.87547
+        ],
+        [
+          -112.24895,
+          45.90658
+        ],
+        [
+          -112.4191,
+          45.9214
+        ],
+        [
+          -112.5482,
+          45.99255
+        ],
+        [
+          -112.72731,
+          46.02402
+        ],
+        [
+          -112.79488,
+          46.1417
+        ],
+        [
+          -112.75081,
+          46.26547
+        ],
+        [
+          -112.73987,
+          46.49981
+        ],
+        [
+          -113.19905,
+          46.68915
+        ],
+        [
+          -113.68868,
+          46.72678
+        ],
+        [
+          -113.81101,
+          46.82623
+        ],
+        [
+          -113.97544,
+          46.86665
+        ],
+        [
+          -114.28959,
+          47.02735
+        ],
+        [
+          -114.43538,
+          46.9913
+        ],
+        [
+          -114.61738,
+          47.01268
+        ],
+        [
+          -114.75715,
+          47.05173
+        ],
+        [
+          -114.93971,
+          47.21248
+        ],
+        [
+          -115.28811,
+          47.34648
+        ],
+        [
+          -116.0009,
+          47.50952
+        ],
+        [
+          -116.7264,
+          47.65437
+        ],
+        [
+          -116.95157,
+          47.71279
+        ],
+        [
+          -117.17583,
+          47.66567
+        ],
+        [
+          -117.50979,
+          47.61597
+        ],
+        [
+          -117.66352,
+          47.52453
+        ],
+        [
+          -117.99678,
+          47.30216
+        ],
+        [
+          -118.43939,
+          47.11113
+        ],
+        [
+          -119.50653,
+          47.10412
+        ],
+        [
+          -119.86237,
+          47.08455
+        ],
+        [
+          -119.96797,
+          46.98057
+        ],
+        [
+          -120.08883,
+          46.94525
+        ],
+        [
+          -120.44151,
+          46.97137
+        ],
+        [
+          -120.66772,
+          47.05492
+        ],
+        [
+          -120.81641,
+          47.1477
+        ],
+        [
+          -121.21351,
+          47.26267
+        ],
+        [
+          -121.37279,
+          47.36266
+        ],
+        [
+          -121.42544,
+          47.4292
+        ],
+        [
+          -121.51939,
+          47.39545
+        ],
+        [
+          -121.78722,
+          47.47935
+        ],
+        [
+          -121.88771,
+          47.49011
+        ],
+        [
+          -121.98003,
+          47.43424
+        ],
+        [
+          -122.15649,
+          47.33192
+        ],
+        [
+          -122.29973,
+          47.2906
+        ],
+        [
+          -122.44427,
+          47.25279
+        ]
+      ]
+    },
+    "planningDays": [
+      {
+        "id": "day-1",
+        "date": "2027-04-03",
+        "city": "Pittsburgh",
+        "region": "Pennsylvania",
+        "timeZone": "America/New_York",
+        "center": [
+          -79.99589,
+          40.44062
+        ]
+      },
+      {
+        "id": "day-2",
+        "date": "2027-04-04",
+        "city": "Chicago",
+        "region": "Illinois",
+        "timeZone": "America/Chicago",
+        "center": [
+          -87.65005,
+          41.85003
+        ]
+      },
+      {
+        "id": "day-3",
+        "date": "2027-04-05",
+        "city": "Fargo",
+        "region": "North Dakota",
+        "timeZone": "America/Chicago",
+        "center": [
+          -96.7898,
+          46.87719
+        ]
+      },
+      {
+        "id": "day-4",
+        "date": "2027-04-06",
+        "city": "Yellowstone National Park",
+        "region": "Wyoming",
+        "timeZone": "America/Denver",
+        "center": [
+          -110.58846,
+          44.42796
+        ]
+      },
+      {
+        "id": "day-5",
+        "date": "2027-04-07",
+        "city": "Yellowstone National Park",
+        "region": "Wyoming",
+        "timeZone": "America/Denver",
+        "center": [
+          -110.58846,
+          44.42796
+        ]
+      },
+      {
+        "id": "day-6",
+        "date": "2027-04-08",
+        "city": "Missoula",
+        "region": "Montana",
+        "timeZone": "America/Denver",
+        "center": [
+          -113.994,
+          46.87215
+        ]
+      },
+      {
+        "id": "day-7",
+        "date": "2027-04-09",
+        "city": "Spokane",
+        "region": "Washington",
+        "timeZone": "America/Los_Angeles",
+        "center": [
+          -117.42908,
+          47.65966
+        ]
+      },
+      {
+        "id": "day-8",
+        "date": "2027-04-10",
+        "city": "Tacoma",
+        "region": "Washington",
+        "timeZone": "America/Los_Angeles",
+        "center": [
+          -122.44429,
+          47.25288
+        ]
+      }
+    ],
+    "startDate": "2027-04-03",
+    "endDate": "2027-04-10",
+    "destination": "Tacoma, Washington",
+    "dayCount": 8,
+    "revision": 1,
+    "myRole": "owner",
+    "members": []
+  },
+  "timeline": [
+    {
+      "name": "PPG Paints Arena",
+      "dayId": "day-1",
+      "kind": "stop",
+      "scheduledAt": "2027-04-03T13:00:00.000Z",
+      "point": [
+        -79.98955,
+        40.43931
+      ],
+      "id": "6b21c6dc652c47db536295a2",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Panhandle Trail Walkers Mill bike trail c",
+      "dayId": "day-1",
+      "kind": "trail",
+      "scheduledAt": "2027-04-03T17:00:00.000Z",
+      "point": [
+        -80.13158,
+        40.39606
+      ],
+      "discoveryId": "6b21c6f3652c47db53629953",
+      "id": "6b21c6dc652c47db536295a4",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "Costco Wholesale",
+      "dayId": "day-2",
+      "kind": "stop",
+      "scheduledAt": "2027-04-04T14:00:00.000Z",
+      "point": [
+        -87.66782,
+        41.86208
+      ],
+      "id": "6b21c6dc652c47db536295a9",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Centennial Bike Trail -- Columbia Woods Trailhead",
+      "dayId": "day-2",
+      "kind": "trail",
+      "scheduledAt": "2027-04-04T18:00:00.000Z",
+      "point": [
+        -87.88234,
+        41.73595
+      ],
+      "discoveryId": "6b21c702652c47db53629da2",
+      "id": "6b21c6dc652c47db536295ab",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "West Acres Mall",
+      "dayId": "day-3",
+      "kind": "stop",
+      "scheduledAt": "2027-04-05T14:00:00.000Z",
+      "point": [
+        -96.84669,
+        46.85931
+      ],
+      "id": "6b21c6dc652c47db536295b0",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Bike Trail",
+      "dayId": "day-3",
+      "kind": "trail",
+      "scheduledAt": "2027-04-05T18:00:00.000Z",
+      "point": [
+        -96.77893,
+        46.85298
+      ],
+      "discoveryId": "6b21c707652c47db53629f75",
+      "id": "6b21c6dc652c47db536295b2",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "Grant Visitor Center",
+      "dayId": "day-4",
+      "kind": "stop",
+      "scheduledAt": "2027-04-06T15:00:00.000Z",
+      "point": [
+        -110.55637,
+        44.3936
+      ],
+      "id": "6b21c6dc652c47db536295b7",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Madison Addition Bike Trail",
+      "dayId": "day-4",
+      "kind": "trail",
+      "scheduledAt": "2027-04-06T19:00:00.000Z",
+      "point": [
+        -111.10728,
+        44.66724
+      ],
+      "discoveryId": "6b21c737652c47db5362a2c0",
+      "id": "6b21c6dc652c47db536295b9",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "Yellowstone National Park",
+      "dayId": "day-5",
+      "kind": "stop",
+      "scheduledAt": "2027-04-07T15:00:00.000Z",
+      "point": [
+        -110.56125,
+        44.59792
+      ],
+      "id": "6b21c6dc652c47db536295bc",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Madison Addition Bike Trail",
+      "dayId": "day-5",
+      "kind": "trail",
+      "scheduledAt": "2027-04-07T19:00:00.000Z",
+      "point": [
+        -111.10728,
+        44.66724
+      ],
+      "discoveryId": "6b21c737652c47db5362a2c0",
+      "id": "6b21c6dc652c47db536295be",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "University of Montana",
+      "dayId": "day-6",
+      "kind": "stop",
+      "scheduledAt": "2027-04-08T15:00:00.000Z",
+      "point": [
+        -113.98454,
+        46.86186
+      ],
+      "id": "6b21c6dc652c47db536295c3",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Bike ride in Missoula",
+      "dayId": "day-6",
+      "note": "Open ride time. Choose a local route before setting out.",
+      "kind": "trail",
+      "scheduledAt": "2027-04-08T19:00:00.000Z",
+      "id": "6b21c6dc652c47db536295c5",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Riverfront Park",
+      "dayId": "day-7",
+      "kind": "stop",
+      "scheduledAt": "2027-04-09T16:00:00.000Z",
+      "point": [
+        -117.42104,
+        47.66049
+      ],
+      "discoveryId": "6b21c749652c47db5362a6ed",
+      "id": "6b21c6dc652c47db536295c8",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "Camp Sekani Biking Trails",
+      "dayId": "day-7",
+      "kind": "trail",
+      "scheduledAt": "2027-04-09T20:00:00.000Z",
+      "point": [
+        -117.31044,
+        47.69593
+      ],
+      "discoveryId": "6b21c749652c47db5362a70b",
+      "id": "6b21c6dc652c47db536295ca",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "Frenchman Coulee",
+      "dayId": "day-8",
+      "kind": "stop",
+      "scheduledAt": "2027-04-10T16:00:00.000Z",
+      "point": [
+        -119.96679,
+        47.02563
+      ],
+      "id": "6b21c6dc652c47db536295cd",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Beezley Hills Mountain Bike and Hiking Trails",
+      "dayId": "day-8",
+      "kind": "trail",
+      "scheduledAt": "2027-04-10T20:00:00.000Z",
+      "point": [
+        -119.56991,
+        47.30107
+      ],
+      "discoveryId": "6b21c754652c47db5362a867",
+      "id": "6b21c6dc652c47db536295cf",
+      "revision": 2,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · GetGo Gas Station",
+      "dayId": "day-1",
+      "kind": "stop",
+      "scheduledAt": "2027-04-03T15:00:00.000Z",
+      "point": [
+        -79.94541,
+        40.45464
+      ],
+      "discoveryId": "6b21c6f3652c47db53629871",
+      "id": "6b21c707652c47db53629f95",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "17th Annual Emmaus Roarin' 20s Gala",
+      "dayId": "day-1",
+      "kind": "event",
+      "scheduledAt": "2027-04-03T22:00:00.000Z",
+      "point": [
+        -79.99341,
+        40.44439
+      ],
+      "discoveryId": "6b21c6f7652c47db53629a22",
+      "id": "6b21c707652c47db53629f98",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Omni William Penn Hotel",
+      "dayId": "day-1",
+      "kind": "camp",
+      "scheduledAt": "2027-04-04T00:00:00.000Z",
+      "point": [
+        -79.99695,
+        40.44075
+      ],
+      "discoveryId": "6b21c6f3652c47db536298a0",
+      "id": "6b21c707652c47db53629f9a",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · bp",
+      "dayId": "day-2",
+      "kind": "stop",
+      "scheduledAt": "2027-04-04T16:00:00.000Z",
+      "point": [
+        -87.63218,
+        41.89346
+      ],
+      "discoveryId": "6b21c701652c47db53629cdb",
+      "id": "6b21c707652c47db53629f9d",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Hilton Chicago",
+      "dayId": "day-2",
+      "kind": "camp",
+      "scheduledAt": "2027-04-04T21:30:00.000Z",
+      "point": [
+        -87.6247,
+        41.87226
+      ],
+      "discoveryId": "6b21c702652c47db53629d10",
+      "id": "6b21c707652c47db53629fa0",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Lila Downs: Cambias mi Mundo",
+      "dayId": "day-2",
+      "kind": "event",
+      "scheduledAt": "2027-04-05T00:00:00.000Z",
+      "point": [
+        -87.6247,
+        41.8791
+      ],
+      "discoveryId": "6b21c6fe652c47db53629c11",
+      "id": "6b21c707652c47db53629fa2",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · ONE9 Travel Center",
+      "dayId": "day-3",
+      "kind": "stop",
+      "scheduledAt": "2027-04-05T16:00:00.000Z",
+      "point": [
+        -96.83594,
+        46.88944
+      ],
+      "discoveryId": "6b21c707652c47db53629f4b",
+      "id": "6b21c707652c47db53629fa5",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Brewhalla - Market / Events / Hotel",
+      "dayId": "day-3",
+      "kind": "camp",
+      "scheduledAt": "2027-04-05T23:00:00.000Z",
+      "point": [
+        -96.80877,
+        46.87636
+      ],
+      "discoveryId": "6b21c707652c47db53629f29",
+      "id": "6b21c707652c47db53629fa8",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · Yellowstone Park Service Stations",
+      "dayId": "day-4",
+      "kind": "stop",
+      "scheduledAt": "2027-04-06T17:00:00.000Z",
+      "point": [
+        -110.55861,
+        44.38912
+      ],
+      "discoveryId": "6b21c737652c47db5362a2b6",
+      "id": "6b21c737652c47db5362a2cc",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Bridge Bay Campground",
+      "dayId": "day-4",
+      "kind": "camp",
+      "scheduledAt": "2027-04-07T00:00:00.000Z",
+      "point": [
+        -110.43677,
+        44.53473
+      ],
+      "discoveryId": "6b21c737652c47db5362a289",
+      "id": "6b21c737652c47db5362a2cf",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · Sinclair Gas Station",
+      "dayId": "day-5",
+      "kind": "stop",
+      "scheduledAt": "2027-04-07T17:00:00.000Z",
+      "point": [
+        -110.55026,
+        44.39186
+      ],
+      "discoveryId": "6b21c737652c47db5362a2a2",
+      "id": "6b21c73c652c47db5362a3c5",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Old Faithful Inn",
+      "dayId": "day-5",
+      "kind": "camp",
+      "scheduledAt": "2027-04-08T00:00:00.000Z",
+      "point": [
+        -110.83119,
+        44.45986
+      ],
+      "discoveryId": "6b21c737652c47db5362a251",
+      "id": "6b21c73c652c47db5362a3c8",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · Pilot Licensed Location",
+      "dayId": "day-6",
+      "kind": "stop",
+      "scheduledAt": "2027-04-08T17:00:00.000Z",
+      "point": [
+        -113.8878,
+        46.8746
+      ],
+      "discoveryId": "6b21c742652c47db5362a50f",
+      "id": "6b21c742652c47db5362a548",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Residence Inn by Marriott Missoula Downtown",
+      "dayId": "day-6",
+      "kind": "camp",
+      "scheduledAt": "2027-04-09T00:00:00.000Z",
+      "point": [
+        -113.99444,
+        46.87012
+      ],
+      "discoveryId": "6b21c742652c47db5362a4ff",
+      "id": "6b21c742652c47db5362a54a",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · Maverik",
+      "dayId": "day-7",
+      "kind": "stop",
+      "scheduledAt": "2027-04-09T18:00:00.000Z",
+      "point": [
+        -117.41016,
+        47.67794
+      ],
+      "discoveryId": "6b21c749652c47db5362a6ca",
+      "id": "6b21c74f652c47db5362a7c7",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "The Louie, A Davenport Hotel, Autograph Collection",
+      "dayId": "day-7",
+      "kind": "camp",
+      "scheduledAt": "2027-04-10T01:00:00.000Z",
+      "point": [
+        -117.42398,
+        47.65735
+      ],
+      "discoveryId": "6b21c747652c47db5362a60a",
+      "id": "6b21c74f652c47db5362a7ca",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Appropriate at Spokane Civic Theatre",
+      "dayId": "day-7",
+      "kind": "event",
+      "scheduledAt": "2027-04-10T02:30:00.000Z",
+      "point": [
+        -117.420846,
+        47.667232
+      ],
+      "discoveryId": "6b21c74f652c47db5362a7ac",
+      "id": "6b21c74f652c47db5362a7cc",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Ancient Lakes Trail Run",
+      "dayId": "day-8",
+      "kind": "event",
+      "scheduledAt": "2027-04-10T13:00:00.000Z",
+      "point": [
+        -119.98065,
+        47.16005
+      ],
+      "discoveryId": "6b21c757652c47db5362a87a",
+      "id": "6b21c757652c47db5362a88c",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Gas · Chevron Vantage",
+      "dayId": "day-8",
+      "kind": "stop",
+      "scheduledAt": "2027-04-10T18:00:00.000Z",
+      "point": [
+        -119.98987,
+        46.94341
+      ],
+      "discoveryId": "6b21c754652c47db5362a811",
+      "id": "6b21c757652c47db5362a88e",
+      "revision": 1,
+      "status": "planned"
+    },
+    {
+      "name": "Wildhorse Campground",
+      "dayId": "day-8",
+      "kind": "camp",
+      "scheduledAt": "2027-04-11T01:00:00.000Z",
+      "point": [
+        -119.97161,
+        47.08864
+      ],
+      "discoveryId": "6b21c754652c47db5362a833",
+      "id": "6b21c757652c47db5362a891",
+      "revision": 1,
+      "status": "planned"
+    }
+  ],
+  "discoveries": []
+}

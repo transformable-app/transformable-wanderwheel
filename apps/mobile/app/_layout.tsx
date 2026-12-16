@@ -6,6 +6,7 @@ import { ServerProvider } from '@/config/ServerProvider'
 import { AuthProvider } from '@/auth/AuthProvider'
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider'
 import { TripProvider } from '@/lib/TripContext'
+import { CarPlaySync } from '@/lib/CarPlaySync'
 
 function RootShell() {
   const { mode, colors } = useTheme()
@@ -33,6 +34,7 @@ export default function RootLayout() {
         <ThemeProvider>
           <AuthProvider>
             <TripProvider>
+              <CarPlaySync />
               <RootShell />
             </TripProvider>
           </AuthProvider>

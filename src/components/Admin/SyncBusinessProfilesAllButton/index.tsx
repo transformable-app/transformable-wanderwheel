@@ -15,10 +15,34 @@ type SyncAllResponse = {
   succeeded?: number
 }
 
-export const SyncBusinessProfilesAllButton: React.FC = () => {
+export type SyncBusinessProfilesAllStatus = {
+  message: string | null
+  status: 'idle' | 'syncing' | 'success' | 'failed'
+}
+
+type SyncBusinessProfilesAllButtonProps = {
+  buttonMargin?: boolean
+  onStatusChange?: (next: SyncBusinessProfilesAllStatus) => void
+  showMessage?: boolean
+}
+
+export const SyncBusinessProfilesAllButton: React.FC<SyncBusinessProfilesAllButtonProps> = ({
+  buttonMargin = true,
+  onStatusChange,
+  showMessage = true,
+}) => {
   const { config } = useConfig()
   const [status, setStatus] = useState<'idle' | 'syncing' | 'success' | 'failed'>('idle')
   const [message, setMessage] = useState<string | null>(null)
+
+  const updateStatus = (
+    nextStatus: SyncBusinessProfilesAllStatus['status'],
+    nextMessage: string | null,
+  ) => {
+    setStatus(nextStatus)
+    setMessage(nextMessage)
+    onStatusChange?.({ message: nextMessage, status: nextStatus })
+  }
 
   const apiBase =
     typeof (config as { routes?: { api?: unknown } } | undefined)?.routes?.api === 'string'
@@ -26,8 +50,7 @@ export const SyncBusinessProfilesAllButton: React.FC = () => {
       : '/api'
 
   const syncAll = async () => {
-    setStatus('syncing')
-    setMessage(null)
+    updateStatus('syncing', null)
 
     try {
       const response = await fetch(`${apiBase}/business-profiles/sync-all`, {
@@ -51,10 +74,8 @@ export const SyncBusinessProfilesAllButton: React.FC = () => {
         throw new Error(payload?.message || raw || 'Business profile sync failed')
       }
 
-      setStatus('success')
-
       if (payload?.skipped) {
-        setMessage(payload.reason || 'Sync skipped.')
+        updateStatus('success', payload.reason || 'Sync skipped.')
         return
       }
 
@@ -68,24 +89,30 @@ export const SyncBusinessProfilesAllButton: React.FC = () => {
         failed !== null ? `Failed: ${failed}` : null,
       ].filter(Boolean)
 
-      setMessage(parts.length > 0 ? parts.join(' | ') : 'Sync completed.')
+      updateStatus('success', parts.length > 0 ? parts.join(' | ') : 'Sync completed.')
     } catch (err) {
-      setStatus('failed')
-      setMessage(err instanceof Error ? err.message : 'Business profile sync failed')
+      updateStatus('failed', err instanceof Error ? err.message : 'Business profile sync failed')
     }
   }
 
+  const button = (
+    <Button
+      buttonStyle="secondary"
+      className={showMessage ? `${baseClass}__button` : undefined}
+      disabled={status === 'syncing'}
+      margin={buttonMargin}
+      onClick={syncAll}
+      type="button"
+    >
+      {status === 'syncing' ? 'Syncing business profiles...' : 'Sync business profiles'}
+    </Button>
+  )
+
+  if (!showMessage) return button
+
   return (
     <div className={baseClass}>
-      <Button
-        buttonStyle="secondary"
-        className={`${baseClass}__button`}
-        disabled={status === 'syncing'}
-        onClick={syncAll}
-        type="button"
-      >
-        {status === 'syncing' ? 'Syncing business profiles...' : 'Sync business profiles'}
-      </Button>
+      {button}
       {message ? (
         <p
           className={`${baseClass}__message ${status === 'failed' ? `${baseClass}__message--failed` : `${baseClass}__message--ok`}`}

@@ -15,6 +15,34 @@ export type QueuedMutation =
     }
   | {
       id: string
+      kind: 'stop_checkin'
+      tripId: string
+      stopId: string
+      revision: number
+      payload: {
+        visitedAt: string
+        soundtrack?: {
+          title: string
+          artist?: string
+          album?: string
+          source: 'apple_music' | 'jellyfin' | 'spotify'
+        }
+      }
+      createdAt: number
+      attempts: number
+      lastError?: string
+    }
+  | {
+      id: string
+      kind: 'stop_create'
+      tripId: string
+      payload: Record<string, unknown>
+      createdAt: number
+      attempts: number
+      lastError?: string
+    }
+  | {
+      id: string
       kind: 'generic_trip_action'
       tripId: string
       payload: Record<string, unknown>

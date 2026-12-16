@@ -4,12 +4,32 @@ import { Button, useAuth, useConfig } from '@payloadcms/ui'
 import { useState } from 'react'
 import { checkRole } from '@/access/utilities'
 
-export function RunDiscoveryButton() {
+export type RunDiscoveryStatus = {
+  message: string
+  tone: 'default' | 'error' | 'success'
+}
+
+type RunDiscoveryButtonProps = {
+  buttonMargin?: boolean
+  onStatusChange?: (status: RunDiscoveryStatus) => void
+  showStatus?: boolean
+}
+
+export function RunDiscoveryButton({
+  buttonMargin = true,
+  onStatusChange,
+  showStatus = true,
+}: RunDiscoveryButtonProps = {}) {
   const { user } = useAuth()
   const { config } = useConfig()
   const [running, setRunning] = useState(false)
   const [message, setMessage] = useState('')
   if (!checkRole(['Admin'], user)) return null
+
+  function updateStatus(nextMessage: string, tone: RunDiscoveryStatus['tone'] = 'default') {
+    setMessage(nextMessage)
+    onStatusChange?.({ message: nextMessage, tone })
+  }
 
   async function run() {
     setRunning(true)
@@ -26,13 +46,13 @@ export function RunDiscoveryButton() {
       failed = 0,
       completed = 0
     try {
-      setMessage('Checking upcoming trips and queued discovery jobs…')
+      updateStatus('Checking upcoming trips and queued discovery jobs…')
       const before = await post('?summary=1')
       const { tripIds, jobIds }: { tripIds: string[]; jobIds: string[] } =
         await post('?start=1&prepare=1')
       async function publish(seed: boolean) {
         for (const [index, id] of tripIds.entries()) {
-          setMessage(
+          updateStatus(
             `${seed ? 'Publishing available stops' : 'Refreshing itineraries'} · trip ${index + 1} of ${tripIds.length}`,
           )
           try {
@@ -48,7 +68,7 @@ export function RunDiscoveryButton() {
       }
       await publish(true)
       for (const [index, id] of jobIds.entries()) {
-        setMessage(
+        updateStatus(
           `Published ${added} initial entries. Discovery job ${index + 1} of ${jobIds.length}. Completed ${completed}, failed ${failed}. Keep this tab open.`,
         )
         try {
@@ -66,26 +86,35 @@ export function RunDiscoveryButton() {
       const updated = ids.filter(
         (id) => before.revisions[id] !== undefined && before.revisions[id] !== revisions[id],
       ).length
-      setMessage(
+      updateStatus(
         [
           `Upcoming itineraries have ${ids.length} entries. Added ${created}, updated ${updated} during this run.`,
           `Stops ${counts.stops}, fuel ${counts.fuel}, stays ${counts.stays}, trails ${counts.trails}, open rides ${counts.openRides}, events ${counts.events}.`,
           `Discovery queue now has ${queue.processing} running, ${queue.pending} pending and ${queue.failed} failed.`,
           failed ? `${failed} requests failed or timed out. Check System → Jobs.` : '',
-        ].join(' '),
+        ]
+          .filter(Boolean)
+          .join(' '),
+        failed > 0 ? 'error' : 'success',
       )
     } catch {
-      setMessage('Could not read discovery status. Check System → Jobs and try again.')
+      updateStatus('Could not read discovery status. Check System → Jobs and try again.', 'error')
     } finally {
       setRunning(false)
     }
   }
 
+  const button = (
+    <Button margin={buttonMargin} type="button" disabled={running} onClick={run}>
+      {running ? 'Running discovery…' : 'Run all discovery'}
+    </Button>
+  )
+
+  if (!showStatus) return button
+
   return (
     <div>
-      <Button type="button" disabled={running} onClick={run}>
-        {running ? 'Running discovery…' : 'Run all discovery'}
-      </Button>
+      {button}
       <div role="status">
         {message ||
           'Refresh discovery and publish missing stops, rides and events for upcoming trip days.'}

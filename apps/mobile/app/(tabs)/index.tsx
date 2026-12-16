@@ -1,6 +1,14 @@
 import React from 'react'
 import { useFocusEffect } from 'expo-router'
-import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import {
+  RefreshControl,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 import {
   Bike,
   Cloud,
@@ -42,6 +50,8 @@ export default function TodayScreen() {
     timeline,
     plannedDistanceM,
     traveledDistanceM,
+    refresh,
+    isSyncing,
   } = useTrip()
   const milesTraveled = Math.round(traveledDistanceM / 1609.344).toLocaleString('en-US')
   const milesToGo = Math.max(
@@ -64,9 +74,20 @@ export default function TodayScreen() {
     if (startDate === today) return `Starts today`
     return startDate > today ? `Starts ${formatted}` : `Started ${formatted}`
   }, [startDate])
-  const schedule = timeline.filter(
-    (item) => (!item.dayId || item.dayId === currentDay.id) && item.kind !== 'ride',
-  )
+  const eventTime = (item: (typeof timeline)[number]) => {
+    // Parse instants instead of comparing ISO strings, which may contain
+    // different UTC offsets and therefore sort incorrectly as plain text.
+    const value = Date.parse(item.visitedAt || item.scheduledAt || item.startedAt || '')
+    return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER
+  }
+  const chronological = (a: (typeof timeline)[number], b: (typeof timeline)[number]) =>
+    eventTime(a) - eventTime(b) || a.id.localeCompare(b.id)
+  const schedule = timeline
+    .filter((item) => (!item.dayId || item.dayId === currentDay.id) && item.kind !== 'ride')
+    .sort(chronological)
+  const todayJournal = timeline
+    .filter((item) => !item.dayId || item.dayId === currentDay.id)
+    .sort(chronological)
   const firstVisit = schedule.find(
     (item) => !/^(Gas ·|Scenic break ·|Explore )/.test(item.name),
   )
@@ -79,6 +100,11 @@ export default function TodayScreen() {
       ? focus.point
       : currentDay.center
   const { scene, variation } = landscape(currentDay.city, point, focus?.name)
+  const onRefresh = React.useCallback(() => {
+    // Remount the poster so the bike animation replays while data re-syncs.
+    replay()
+    void refresh()
+  }, [replay, refresh])
   const { weather, sky } = useWeather(point)
   const WeatherIcon = weather
     ? {
@@ -94,7 +120,17 @@ export default function TodayScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.paper }]}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={isSyncing}
+            onRefresh={onRefresh}
+            tintColor={colors.rust}
+            colors={[colors.rust]}
+          />
+        }
+      >
         {/* Masthead */}
         <View style={styles.mast}>
           <View style={styles.logoRow}>
@@ -171,7 +207,7 @@ export default function TodayScreen() {
           <Text style={[styles.sectionTitle, { color: colors.ink, fontFamily: fonts.display }]}>
             Today’s Journal
           </Text>
-          {timeline.map((item, i) => (
+          {todayJournal.map((item, i) => (
             <TimelineEntry
               key={item.id}
               item={item}

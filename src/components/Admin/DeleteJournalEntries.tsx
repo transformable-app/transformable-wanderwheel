@@ -11,14 +11,30 @@ import {
 import { useState } from 'react'
 import { checkRole } from '@/access/utilities'
 
+export type DeleteButtonStatus = {
+  message: string
+  tone: 'default' | 'error' | 'success'
+}
+
 type Props = {
   collection: string
   count: number
   getIDs?: () => Promise<(number | string)[]>
   document?: boolean
+  buttonMargin?: boolean
+  onStatusChange?: (status: DeleteButtonStatus) => void
+  showStatus?: boolean
 }
 
-function DeleteButton({ collection, count, getIDs, document }: Props) {
+function DeleteButton({
+  collection,
+  count,
+  getIDs,
+  document,
+  buttonMargin = true,
+  onStatusChange,
+  showStatus = true,
+}: Props) {
   const { user } = useAuth()
   const {
     config: { routes },
@@ -32,6 +48,12 @@ function DeleteButton({ collection, count, getIDs, document }: Props) {
     : document
       ? 'Delete'
       : 'Delete selected (' + count + ')'
+
+  function updateStatus(nextMessage: string, tone: DeleteButtonStatus['tone'] = 'default') {
+    setMessage(nextMessage)
+    onStatusChange?.({ message: nextMessage, tone })
+  }
+
   async function remove() {
     const noun = collection.replace('-', ' ')
     const question = cache
@@ -39,6 +61,7 @@ function DeleteButton({ collection, count, getIDs, document }: Props) {
       : `Permanently delete ${count === 1 ? 'this ' + noun.slice(0, -1) : count + ' selected ' + noun}? This cannot be undone.`
     if (!window.confirm(question)) return
     setBusy(true)
+    updateStatus('')
     let deleted = 0
     try {
       const ids = (await getIDs?.()) ?? []
@@ -55,20 +78,36 @@ function DeleteButton({ collection, count, getIDs, document }: Props) {
         deleted += result.deleted
         if (result.failed || (!cache && result.deleted !== batch.length)) throw new Error()
       }
-      if (cache) setMessage('Cleared ' + deleted + ' cache entries.')
+      if (cache) updateStatus('Cleared ' + deleted + ' cache entries.', 'success')
       else if (document) window.location.assign(routes.admin + '/collections/' + collection)
       else window.location.reload()
     } catch {
-      setMessage('Deleted ' + deleted + ' records. Refresh to check the remaining selection.')
+      updateStatus(
+        'Deleted ' + deleted + ' records. Refresh to check the remaining selection.',
+        'error',
+      )
     } finally {
       setBusy(false)
     }
   }
+
+  const button = (
+    <Button
+      margin={buttonMargin}
+      type="button"
+      buttonStyle="secondary"
+      disabled={busy}
+      onClick={remove}
+    >
+      {busy ? 'Deleting…' : label}
+    </Button>
+  )
+
+  if (!showStatus) return button
+
   return (
     <>
-      <Button type="button" buttonStyle="secondary" disabled={busy} onClick={remove}>
-        {busy ? 'Deleting…' : label}
-      </Button>
+      {button}
       <span role="status">{message}</span>
     </>
   )
@@ -111,6 +150,10 @@ export function DeleteDocument() {
   ) : null
 }
 
-export function ClearWanderwheelCache() {
-  return <DeleteButton collection="wanderwheel-cache" count={1} />
+export function ClearWanderwheelCache(props: {
+  buttonMargin?: boolean
+  onStatusChange?: (status: DeleteButtonStatus) => void
+  showStatus?: boolean
+} = {}) {
+  return <DeleteButton collection="wanderwheel-cache" count={1} {...props} />
 }

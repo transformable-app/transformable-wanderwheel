@@ -2,6 +2,7 @@
 import type { infer as Infer } from 'zod'
 import type * as S from './schema'
 import type { PlanVersion } from './planChat'
+import type { DemoSnapshot } from './demoTrip'
 type Trip = Infer<typeof S.details>
 type Summary = Omit<Trip, 'days' | 'route'> & {
   id: string
@@ -107,7 +108,21 @@ export function wanderwheel(
   return {
     uploadMedia,
     config: () => request<{ apiVersion: string; capabilities: Record<string, boolean> }>('/config'),
+    demo: (signal?: AbortSignal) => request<DemoSnapshot | null>('/demo', 'GET', undefined, undefined, signal),
     me: () => request<MobileSession>('/me'),
+    jellyfinNowPlaying: (signal?: AbortSignal) =>
+      request<{
+        nowPlaying: {
+          title: string
+          artist?: string
+          album?: string
+          albumArtist?: string
+          year?: number
+          serverLabel: string
+          client?: string
+          source: 'jellyfin'
+        } | null
+      }>('/jellyfin/now-playing', 'GET', undefined, undefined, signal),
     login: (email: string, password: string, signal?: AbortSignal) =>
       rootRequest<{ token: string; user: { id: string; email: string; name?: string | null } }>(
         '/api/users/login',

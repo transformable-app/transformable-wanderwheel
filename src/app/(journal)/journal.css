@@ -185,6 +185,21 @@ nav button[aria-current] {
   color: white;
   background: var(--selected);
 }
+.strip button.is-today:not([aria-pressed='true']) {
+  box-shadow: inset 0 0 0 2px var(--rust);
+}
+.strip button em {
+  display: block;
+  margin-top: 2px;
+  color: var(--rust);
+  font-size: 9px;
+  font-style: normal;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.strip button[aria-pressed='true'] em {
+  color: white;
+}
 .spread {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr);

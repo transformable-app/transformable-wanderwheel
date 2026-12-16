@@ -1084,6 +1084,23 @@ export const myPlugin =
 
 - Confirm Metro responds at `http://127.0.0.1:8081/status` and capture the simulator display with `xcrun simctl io booted screenshot /tmp/wanderwheel-simulator.png`. `simctl` needs host access to CoreSimulator; Device Hub access being off does not prevent this CLI path when CoreSimulator is available.
 
+- **Build and install on a selected simulator with Xcode CLI**: list available devices with `xcrun simctl list devices available`, choose an iPhone UDID, then use that simulator as the Xcode destination. For example:
+
+  Regenerate app assets from the mobile mark and sync Expo config into the native project before building:
+
+  ```sh
+  cd apps/mobile
+  pnpm generate:icons
+  pnpm exec expo prebuild --platform ios
+  SIMULATOR_UDID='<iPhone simulator UDID>'
+  xcodebuild -workspace ios/Wanderwheel.xcworkspace -scheme Wanderwheel -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -derivedDataPath /tmp/wanderwheel-derived IPHONEOS_DEPLOYMENT_TARGET=15.0 build
+  xcrun simctl boot "$SIMULATOR_UDID" # only if it is not already booted
+  xcrun simctl install "$SIMULATOR_UDID" /tmp/wanderwheel-derived/Build/Products/Debug-iphonesimulator/Wanderwheel.app
+  xcrun simctl launch "$SIMULATOR_UDID" app.transformable.wanderwheel
+  ```
+
+  The SVG sources in `assets/wanderwheel-mark.svg` and `assets/wanderwheel-adaptive.svg` mirror `WanderwheelMark.tsx`; use `pnpm generate:icons` instead of ImageMagick to rasterize them because its SVG delegate may omit stroked paths. For a simulator app that does not depend on Metro, repeat the build with `-configuration Release` and install from `Release-iphonesimulator/Wanderwheel.app`; that build embeds `main.jsbundle`. Debug builds need Metro at `http://127.0.0.1:8081/status`, started with `pnpm start --dev-client --offline --port 8081` in another terminal. iOS 27 currently rejects launch because the generated app delegate has not adopted the required UIScene lifecycle; use an iOS 26.5 simulator for launch verification until that migration is implemented. If Xcode reports an invalid workspace or CoreSimulator connection errors, rerun Xcode and `simctl` with host access; the restricted shell may not be able to contact CoreSimulator.
+
 ### Wanderwheel Smart Services (routes, places, weather, fuel, enrichment)
 
 - The `wanderwheel-cache` collection is server-only (all access control returns false; helpers in `src/lib/wanderwheel/cache.ts`) with a MongoDB TTL index on `expiresAt`. Google-sourced data must expire within 30 days (Maps ToS); NREL/OSM/open data may cache up to 30 days.

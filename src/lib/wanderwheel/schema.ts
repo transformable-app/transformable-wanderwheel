@@ -60,6 +60,13 @@ export const tripCreate = z
 const common = { name, dayId: name, note: z.string().max(4000).nullable().optional() }
 const instant = z.iso.datetime()
 const mediaIds = z.array(id).max(20).refine((ids) => new Set(ids).size === ids.length).optional()
+export const soundtrack = z.strictObject({
+  title: z.string().trim().min(1).max(140),
+  artist: z.string().trim().max(140).optional(),
+  album: z.string().trim().max(140).optional(),
+  source: z.enum(['apple_music', 'jellyfin', 'spotify']),
+})
+export type Soundtrack = z.infer<typeof soundtrack>
 export const stop = z
   .strictObject({
     ...common,
@@ -69,6 +76,7 @@ export const stop = z
     point: point.optional(),
     discoveryId: id.optional(),
     mediaIds,
+    soundtrack: soundtrack.optional(),
   })
   .refine((s) => !!(s.scheduledAt || s.visitedAt) && !(s.kind === 'trail' && s.visitedAt))
 export const stopCreate = z.strictObject({ clientId, ...stop.shape })
@@ -78,6 +86,7 @@ export const stopPatch = z.strictObject({
   scheduledAt: instant.optional(),
   visitedAt: instant.optional(),
   mediaIds,
+  soundtrack: soundtrack.optional(),
 })
 export const ride = z.strictObject({
   ...common,
@@ -89,6 +98,7 @@ export const ride = z.strictObject({
   stopId: id.optional(),
   discoveryId: id.optional(),
   mediaIds,
+  soundtrack: soundtrack.optional(),
 })
 export const ridePatch = z.strictObject({ mediaIds })
 export const members = z

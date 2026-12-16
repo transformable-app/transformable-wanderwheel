@@ -160,6 +160,7 @@ export interface Config {
     'index-pages': IndexPage;
     'migration-tools': MigrationTool;
     'seo-settings': SeoSetting;
+    'jellyfin-settings': JellyfinSetting;
     'payload-jobs-stats': PayloadJobsStat;
   };
   globalsSelect: {
@@ -170,6 +171,7 @@ export interface Config {
     'index-pages': IndexPagesSelect<false> | IndexPagesSelect<true>;
     'migration-tools': MigrationToolsSelect<false> | MigrationToolsSelect<true>;
     'seo-settings': SeoSettingsSelect<false> | SeoSettingsSelect<true>;
+    'jellyfin-settings': JellyfinSettingsSelect<false> | JellyfinSettingsSelect<true>;
     'payload-jobs-stats': PayloadJobsStatsSelect<false> | PayloadJobsStatsSelect<true>;
   };
   locale: null;
@@ -10501,6 +10503,49 @@ export interface SeoSetting {
   createdAt?: string | null;
 }
 /**
+ * Configure self-hosted Jellyfin servers and API keys for Finamp / CarPlay Trip Soundtrack.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "jellyfin-settings".
+ */
+export interface JellyfinSetting {
+  id: string;
+  /**
+   * When enabled, Wanderwheel queries configured Jellyfin servers for active Finamp playback during stop check-ins and ride logging.
+   */
+  enabled?: boolean | null;
+  /**
+   * Add one or more Jellyfin servers. API keys are stored server-side and never sent to mobile clients.
+   */
+  servers?:
+    | {
+        /**
+         * Friendly name, e.g. "Home Jellyfin" or "Van NAS".
+         */
+        label: string;
+        /**
+         * Base URL of the Jellyfin server, e.g. https://jellyfin.example.com
+         */
+        baseUrl: string;
+        /**
+         * Jellyfin API key (Dashboard -> API Keys). Kept private on the server.
+         */
+        apiKey: string;
+        /**
+         * Optional Jellyfin User ID to filter sessions to a specific user.
+         */
+        jellyfinUserId?: string | null;
+        /**
+         * Comma-separated client names to match (e.g. "Finamp"). Leave blank to match any active audio session.
+         */
+        clientFilter?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-jobs-stats".
  */
@@ -10855,6 +10900,26 @@ export interface SeoSettingsSelect<T extends boolean = true> {
     | {
         key?: T;
         value?: T;
+        id?: T;
+      };
+  updatedAt?: T;
+  createdAt?: T;
+  globalType?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "jellyfin-settings_select".
+ */
+export interface JellyfinSettingsSelect<T extends boolean = true> {
+  enabled?: T;
+  servers?:
+    | T
+    | {
+        label?: T;
+        baseUrl?: T;
+        apiKey?: T;
+        jellyfinUserId?: T;
+        clientFilter?: T;
         id?: T;
       };
   updatedAt?: T;
