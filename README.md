@@ -11,6 +11,10 @@ Wanderwheel is a trip planner and travel journal with a Next.js web journal, a P
 - **Discoveries and planning** — Browse catalog content and use route, place, weather, fuel, charging, and AI planning services when configured.
 - **Admin tools** — Manage users, discoveries, media, and trips through Payload at `/admin`.
 
+## Screenshots
+
+![Wanderwheel trip dashboard with itinerary, route map, and trip journal](docs/wanderwheel-dashboard.png)
+
 ## Local setup
 
 Use the Node.js and pnpm versions supported by [package.json](package.json). The repository pins pnpm through its `packageManager` field.
