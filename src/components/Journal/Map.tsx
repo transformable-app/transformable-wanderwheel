@@ -297,7 +297,7 @@ export function JournalMap({
       )}
       {markers.map((p, i) => {
         if (!p) return null
-        const name = local ? places[i].name : i ? markersByDay[i - 1].city : overview?.originName ?? 'Start'
+        const name = local ? places[i].name : i ? markersByDay[i - 1]?.city ?? 'Route stop' : overview?.originName ?? 'Start'
         const kind = local ? places[i].kind : 'city'
         const here = local ? mock && name === 'The Loop' : i === index + 1
         const Icon = here ? Bus : kind === 'trail' ? Bike : kind === 'event' ? Music2 : MapPin
