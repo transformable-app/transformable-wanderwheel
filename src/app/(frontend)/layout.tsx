@@ -88,15 +88,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {hasCustomFavicon ? (
           <>
             {faviconIsSvg ? (
-              <link href={faviconUrl} rel="icon" type="image/svg+xml" />
+              <link href={faviconUrl} rel="icon shortcut" type="image/svg+xml" />
             ) : (
-              <link href={faviconUrl} rel="icon" sizes="32x32" />
+              <link href={faviconUrl} rel="icon shortcut" sizes="32x32" />
             )}
           </>
         ) : (
           <>
             <link href="/favicon.ico" rel="icon" sizes="32x32" />
-            <link href="/favicon.svg" rel="icon" type="image/svg+xml" />
+            <link href="/favicon.svg" rel="icon shortcut" type="image/svg+xml" />
           </>
         )}
         {appleTouchIcon && <link href={appleTouchIcon} rel="apple-touch-icon" />}
@@ -161,11 +161,13 @@ export async function generateMetadata(): Promise<Metadata> {
     } else {
       icons.icon = { url: faviconUrl, sizes: '32x32' }
     }
+    icons.shortcut = faviconUrl
   } else {
     icons.icon = [
       { url: '/favicon.ico', sizes: '32x32' },
       { url: '/favicon.svg', type: 'image/svg+xml' },
     ]
+    icons.shortcut = '/favicon.svg'
   }
 
   if (appleTouchIcon) {
