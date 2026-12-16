@@ -15,7 +15,8 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "app.transformable.wanderwheel"
+      "bundleIdentifier": "app.transformable.wanderwheel",
+      "buildNumber": "2"
     },
     "android": {
       "adaptiveIcon": {
