@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "node_modules",
+    "ai-reference-code",
+    "apps/mobile",
+    "tests",
+    ".next/dev"
+  ]
+}

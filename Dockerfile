@@ -32,13 +32,13 @@ COPY . .
 # Uncomment the following line in case you want to disable telemetry during the build.
 # ENV NEXT_TELEMETRY_DISABLED 1
 ENV DATABASE_URL=mongodb://127.0.0.1/transformable-wanderwheel-build
-ENV PAYLOAD_SECRET=transformable-wanderwheel-docker-build
 ENV NEXT_PUBLIC_SERVER_URL=http://localhost:3000
-ENV CRON_SECRET=transformable-wanderwheel-docker-build
-ENV PREVIEW_SECRET=transformable-wanderwheel-docker-build
 ENV PAYLOAD_SKIP_DB_STATIC_GENERATION=true
 
-RUN \
+# These are disposable build placeholders; deployment secrets are supplied at runtime.
+RUN export PAYLOAD_SECRET=transformable-wanderwheel-docker-build \
+    CRON_SECRET=transformable-wanderwheel-docker-build \
+    PREVIEW_SECRET=transformable-wanderwheel-docker-build; \
   if [ -f yarn.lock ]; then yarn run build; \
   elif [ -f package-lock.json ]; then npm run build; \
   elif [ -f pnpm-lock.yaml ]; then corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate && pnpm run build; \
@@ -52,7 +52,7 @@ WORKDIR /app
 # Video Tools use FFmpeg/FFprobe and drawtext for timestamped frames.
 RUN apk add --no-cache ffmpeg fontconfig ttf-dejavu
 
-ENV NODE_ENV production
+ENV NODE_ENV=production
 ENV PAYLOAD_JOBS_AUTORUN=true
 ENV PAYLOAD_JOBS_AUTORUN_CRON="* * * * *"
 # Uncomment the following line in case you want to disable telemetry during runtime.
@@ -78,8 +78,9 @@ USER nextjs
 
 EXPOSE 3000
 
-ENV PORT 3000
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
 
 # server.js is created by next build from the standalone output
 # https://nextjs.org/docs/pages/api-reference/next-config-js/output
-CMD HOSTNAME="0.0.0.0" node server.js
+CMD ["node", "server.js"]
