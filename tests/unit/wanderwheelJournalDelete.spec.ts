@@ -2,6 +2,8 @@ import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Journal from '@/components/Journal'
+import type { DemoSnapshot } from '@/lib/wanderwheel/demoTrip'
+import demo from '@/lib/wanderwheel/demoSnapshot.json'
 
 const state = vi.hoisted(() => ({ deleted: false, role: 'owner' }))
 const deleteStop = vi.hoisted(() =>
@@ -77,13 +79,20 @@ afterEach(() => {
   state.role = 'owner'
   deleteStop.mockClear()
 })
-async function start() {
+async function start(initialDemo?: DemoSnapshot) {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
     Response.json(String(input).includes('/api/users/me') ? { user: { id: 'owner' } } : {}),
   )
-  render(createElement(Journal))
+  render(createElement(Journal, { initialDemo }))
   await screen.findByRole('button', { name: /Lake picnic/ })
 }
+it('loads saved stops on Home when the demo and signed-in trip share an ID', async () => {
+  const snapshot = structuredClone(demo) as unknown as DemoSnapshot
+  snapshot.trip.id = 'b'.repeat(24)
+  snapshot.timeline = []
+  await start(snapshot)
+  expect(screen.getByRole('button', { name: 'Delete day' })).toBeTruthy()
+})
 it('confirms saved-entry deletion and refreshes the itinerary', async () => {
   await start()
   fireEvent.click(screen.getByRole('button', { name: /Lake picnic/ }))

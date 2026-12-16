@@ -274,8 +274,9 @@ export default function Journal({
   const milesManualRef = useRef(false)
   const [version, refresh] = useState(0),
     seq = useRef(0)
-  const guest = trip.id === baseTrip.id,
-    planningDays = trip.planningDays ?? trip.days,
+  // The home demo can be a snapshot of the very same trip returned by the API.
+  const [guest, setGuest] = useState(true)
+  const planningDays = trip.planningDays ?? trip.days,
     day = planningDays[Math.min(index, planningDays.length - 1)],
     zone = day.timeZone
   const privatePage = Boolean(tripSlug && guest)
@@ -429,6 +430,7 @@ export default function Journal({
       }
       if (!key) {
         if (followerId) {
+          setGuest(true)
           setTrip(baseTrip)
           select(initialDemo ? initialDayIdx : 1)
           save(baseEntries)
@@ -454,6 +456,7 @@ export default function Journal({
       path(undefined)
       total('')
       if (t.slug && !tripSlug) window.history.replaceState(null, '', '/trips/' + t.slug)
+      setGuest(false)
       setTrip(t)
       open('')
     },
