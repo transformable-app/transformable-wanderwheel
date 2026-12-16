@@ -32,12 +32,17 @@ export function getConfiguredPublicSiteURL(): string | undefined {
 
 /**
  * Public site URL from runtime environment only (no request headers).
- * Prefer `SERVER_URL`, then `NEXT_PUBLIC_SERVER_URL`, then Vercel, then localhost.
+ * Prefer `SERVER_URL`, then `NEXT_PUBLIC_SERVER_URL`, then Vercel, then the
+ * production default, then localhost.
  */
 export function getRuntimePublicSiteURL(): string {
   const configured = getConfiguredPublicSiteURL()
   const vercel = pickEnv('VERCEL_PROJECT_PRODUCTION_URL')
-  const raw = configured || (vercel ? `https://${vercel}` : '') || 'http://localhost:3000'
+  const raw =
+    configured ||
+    (vercel ? `https://${vercel}` : '') ||
+    'https://wanderwheel.formable.app' ||
+    'http://localhost:3000'
 
   return raw.replace(/\/+$/, '') || 'http://localhost:3000'
 }
