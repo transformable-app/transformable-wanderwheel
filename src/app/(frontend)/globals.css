@@ -272,11 +272,6 @@ body.wanderwheel-cms .cms-page h6 {
   color: #2c352b;
 }
 
-body.wanderwheel-cms footer {
-  border-color: #dfd6c4;
-  background: #2c352b;
-}
-
 [data-theme='dark'] body.wanderwheel-cms {
   --background: 100 12% 12%;
   --foreground: 42 65% 96%;
