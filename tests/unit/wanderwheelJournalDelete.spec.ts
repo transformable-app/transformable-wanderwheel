@@ -120,3 +120,12 @@ it('hides delete controls for viewers', async () => {
   fireEvent.click(screen.getByRole('button', { name: /Lake picnic/ }))
   expect(screen.queryByRole('button', { name: 'Delete stop' })).toBeNull()
 })
+it('lets editors manage days and progress while protecting ownership', async () => {
+  state.role = 'editor'
+  await start()
+  expect(screen.getByRole('button', { name: 'Delete day' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Trip access' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'My trips' }))
+  expect(await screen.findByRole('button', { name: 'Update trip progress' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Delete trip' })).toBeNull()
+})

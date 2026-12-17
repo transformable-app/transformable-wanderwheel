@@ -183,6 +183,12 @@ export const wanderwheelCollections: CollectionConfig[] = [
     [
       ...key,
       {
+        name: 'inviteState',
+        type: 'json',
+        hidden: true,
+        access: { read: () => false, create: () => false, update: () => false },
+      },
+      {
         name: 'planChat',
         type: 'json',
         admin: { hidden: true },

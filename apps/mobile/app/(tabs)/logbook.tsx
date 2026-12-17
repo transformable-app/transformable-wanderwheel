@@ -14,7 +14,7 @@ const FILTERS = ['All', 'Trails', 'Events', 'Stops'] as const
 
 export default function LogbookScreen() {
   const { colors } = useTheme()
-  const { timeline } = useTrip()
+  const { timeline, canEdit } = useTrip()
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All')
   const [modal, setModal] = useState<TripModalState>(null)
   const { sharing: sharingLocation, coords, error: locationError, toggle: toggleLocationShare } =
@@ -86,41 +86,46 @@ export default function LogbookScreen() {
           })}
         </View>
 
-        <View style={styles.nativeRow}>
-          <TouchableOpacity
-            onPress={pickPhoto}
-            style={[styles.nativeBtn, { backgroundColor: colors.surface, borderColor: colors.rule }]}
-          >
-            <Camera size={16} color={colors.rust} />
-            <Text style={[styles.nativeText, { color: colors.ink, fontFamily: fonts.body }]}>
-              Attach Photo
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={toggleLocationShare}
-            style={[
-              styles.nativeBtn,
-              {
-                backgroundColor: sharingLocation ? colors.rust : colors.surface,
-                borderColor: sharingLocation ? colors.rust : colors.rule,
-              },
-            ]}
-          >
-            <LocateFixed size={16} color={sharingLocation ? '#ffffff' : colors.rust} />
-            <Text
+        {canEdit && (
+          <View style={styles.nativeRow}>
+            <TouchableOpacity
+              onPress={pickPhoto}
               style={[
-                styles.nativeText,
-                { color: sharingLocation ? '#ffffff' : colors.ink, fontFamily: fonts.body },
+                styles.nativeBtn,
+                { backgroundColor: colors.surface, borderColor: colors.rule },
               ]}
             >
-              {sharingLocation
-                ? coords
-                  ? `Live · ${coords[1].toFixed(2)}°, ${coords[0].toFixed(2)}°`
-                  : 'Sharing Live'
-                : 'Share Location'}
-            </Text>
-          </TouchableOpacity>
-        </View>
+              <Camera size={16} color={colors.rust} />
+              <Text style={[styles.nativeText, { color: colors.ink, fontFamily: fonts.body }]}>
+                Attach Photo
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={toggleLocationShare}
+              style={[
+                styles.nativeBtn,
+                {
+                  backgroundColor: sharingLocation ? colors.rust : colors.surface,
+                  borderColor: sharingLocation ? colors.rust : colors.rule,
+                },
+              ]}
+            >
+              <LocateFixed size={16} color={sharingLocation ? '#ffffff' : colors.rust} />
+              <Text
+                style={[
+                  styles.nativeText,
+                  { color: sharingLocation ? '#ffffff' : colors.ink, fontFamily: fonts.body },
+                ]}
+              >
+                {sharingLocation
+                  ? coords
+                    ? `Live · ${coords[1].toFixed(2)}°, ${coords[0].toFixed(2)}°`
+                    : 'Sharing Live'
+                  : 'Share Location'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {filtered.map((item, i) => (
           <TimelineEntry

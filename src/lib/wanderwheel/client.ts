@@ -3,6 +3,21 @@ import type { infer as Infer } from 'zod'
 import type * as S from './schema'
 import type { PlanVersion } from './planChat'
 import type { DemoSnapshot } from './demoTrip'
+export type InviteRole = 'viewer' | 'editor'
+export type PendingInvite = { id: string; role: InviteRole; email?: string; expiresAt: string }
+export type TripMember = {
+  user: string
+  role: Summary['myRole']
+  name?: string | null
+  email?: string | null
+}
+export function changeMembership(members: TripMember[], user: string, role?: InviteRole) {
+  return members.flatMap((m) => {
+    if (m.role === 'owner') return []
+    if (m.user === user) return role ? [{ user, role }] : []
+    return [{ user: m.user, role: m.role }]
+  })
+}
 type Trip = Infer<typeof S.details>
 type Summary = Omit<Trip, 'days' | 'route'> & {
   id: string
@@ -123,6 +138,12 @@ export function wanderwheel(
           source: 'jellyfin'
         } | null
       }>('/jellyfin/now-playing', 'GET', undefined, undefined, signal),
+    registerFree: (email: string, password: string) =>
+      rootRequest<{ email: string }>('/api/wanderwheel/account', {
+        plan: 'follower',
+        email,
+        password,
+      }),
     login: (email: string, password: string, signal?: AbortSignal) =>
       rootRequest<{ token: string; user: { id: string; email: string; name?: string | null } }>(
         '/api/users/login',
@@ -171,7 +192,11 @@ export function wanderwheel(
       }>('/places/' + segment(placeId), 'GET', undefined, undefined, signal),
     trips: (page = 1) => request<Page<Summary> & { followerId?: string }>('/trips?page=' + page),
     redeemInvite: (tripId: string, token: string) =>
-      request<{ ok: true }>('/trips/' + segment(tripId) + '/invite-redeem', 'POST', { token }),
+      request<{ ok: true; tripId: string; slug?: string | null; role: Summary['myRole'] }>(
+        '/trips/' + segment(tripId) + '/invite-redeem',
+        'POST',
+        { token },
+      ),
     create: (body: Infer<typeof S.tripCreate>) => request<Summary>('/trips', 'POST', body),
     nearby: (lng: number, lat: number, date: string, timeZone: string, kind = 'all', page = 1) =>
       request<Page<Card>>(
@@ -201,7 +226,7 @@ export function wanderwheel(
             Summary &
               Pick<Trip, 'days'> & {
                 planningDays?: Array<Trip['days'][number] & { label?: string }>
-                members: { user: string; role: Summary['myRole'] }[]
+                members: TripMember[]
               }
           >(path),
         route: () =>
@@ -235,9 +260,20 @@ export function wanderwheel(
           ),
         members: (body: Infer<typeof S.members>, rev: number) =>
           request<Summary>(path + '/members', 'PUT', body, rev),
-        inviteLink: () => request<{ token: string; slug?: string | null; tripId: string }>(path + '/invite-link', 'POST', {}),
-        sendInvite: (email: string) =>
-          request<{ sent: true }>(path + '/invite-email', 'POST', { email }),
+        invites: () => request<PendingInvite[]>(path + '/invites'),
+        revokeInvite: (id: string) =>
+          request<{ ok: true }>(path + '/invites/' + segment(id), 'DELETE'),
+        inviteLink: (role: InviteRole = 'viewer') =>
+          request<{
+            token: string
+            slug?: string | null
+            tripId: string
+            role: InviteRole
+            inviteId: string
+            expiresAt: string
+          }>(path + '/invite-link', 'POST', { role }),
+        sendInvite: (email: string, role: InviteRole = 'viewer') =>
+          request<{ sent: true }>(path + '/invite-email', 'POST', { email, role }),
         day: (key: string) =>
           request<{
             trip: Summary

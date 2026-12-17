@@ -29,7 +29,13 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { wanderwheel, MobileError } from '@/lib/wanderwheel/client'
+import {
+  wanderwheel,
+  MobileError,
+  changeMembership,
+  type PendingInvite,
+  type InviteRole,
+} from '@/lib/wanderwheel/client'
 import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { Logo, Poster } from './Artwork'
 import { landscape } from './scene'
@@ -228,6 +234,8 @@ export default function Journal({
   const [inviteStatus, setInviteStatus] = useState('')
   const [trips, list] = useState<{ id: string; title: string; slug?: string | null }[]>([])
   const invite = useRef('')
+  const [appInvite, setAppInvite] = useState('')
+  const redemption = useRef<{ token: string; request: Promise<unknown> } | null>(null)
   const creation = useRef<{ fingerprint: string; clientId: string } | null>(null)
   const [focused, setFocused] = useState<string>()
   const [totals, total] = useState(''),
@@ -304,8 +312,26 @@ export default function Journal({
       })
     return () => controller.abort()
   }, [privatePage, checkingTrip, tripSlug])
-  const canEdit = !followerId && trip.myRole !== 'viewer'
-  const canDelete = !guest && !followerId && trip.myRole === 'owner'
+  const canEdit = guest || trip.myRole === 'owner' || trip.myRole === 'editor'
+  const canDelete = !guest && canEdit
+  const [inviteRole, setInviteRole] = useState<InviteRole>('viewer')
+  const [pending, setPending] = useState<PendingInvite[]>([])
+  useEffect(() => {
+    if (panel !== 'Trip access' || trip.myRole !== 'owner' || busy) return
+    let active = true
+    api
+      .trip(trip.id)
+      .invites()
+      .then((items) => {
+        if (active) setPending(items)
+      })
+      .catch(() => {
+        if (active) report('Could not load pending invites.')
+      })
+    return () => {
+      active = false
+    }
+  }, [panel, trip.id, trip.myRole, busy])
   const searchPlaces = useCallback(async (query: string, signal: AbortSignal) => {
     try {
       return (await api.geocode(query, signal)).results
@@ -336,6 +362,8 @@ export default function Journal({
     setDetailFiles([])
     pick(p)
     setInviteStatus('')
+    setInviteRole('viewer')
+    setPending([])
     show(name)
   }, [])
   useEffect(() => {
@@ -406,9 +434,22 @@ export default function Journal({
       const inviteToken = query.get('invite')
       const invitedTripId = query.get('trip')
       if (inviteToken && invitedTripId) {
-        await api.redeemInvite(invitedTripId, inviteToken)
+        if (redemption.current?.token !== inviteToken) {
+          redemption.current = {
+            token: inviteToken,
+            request: api.redeemInvite(invitedTripId, inviteToken),
+          }
+        }
+        try {
+          await redemption.current.request
+        } catch (error) {
+          redemption.current = null
+          throw error
+        }
+        setAppInvite('')
         query.delete('invite')
         query.delete('trip')
+        query.delete('email')
         const suffix = query.toString()
         window.history.replaceState(null, '', window.location.pathname + (suffix ? '?' + suffix : ''))
       }
@@ -416,7 +457,8 @@ export default function Journal({
       setFollowerId(followerId)
       list(docs)
       sign(true)
-      let key = id || (tripSlug ? docs.find((t) => t.slug === tripSlug)?.id : docs[0]?.id)
+      let key =
+        id || invitedTripId || (tripSlug ? docs.find((t) => t.slug === tripSlug)?.id : docs[0]?.id)
       // Older list responses may omit slugs even when the trip detail has one.
       if (tripSlug && !key) {
         for (const entry of docs) {
@@ -471,6 +513,11 @@ export default function Journal({
     } catch {
       /* Storage may be disabled. */
     }
+    const query = new URLSearchParams(location.search)
+    const tripId = query.get('trip'),
+      token = query.get('invite')
+    if (tripId && token)
+      setAppInvite('wanderwheel://invite?' + new URLSearchParams({ trip: tripId, invite: token, server: location.origin }))
     if (location.hash.startsWith('#setup=')) {
       invite.current = location.hash.slice(7)
       history.replaceState(null, '', location.pathname + location.search)
@@ -713,20 +760,10 @@ export default function Journal({
       : checkoutURL === null
         ? 'Paid planning is currently unavailable. Your first trip is free.'
         : 'Save your trips, stops and rides across devices. After payment, check your email to set your password.'
-  async function changeViewer(user: string, remove = false) {
-    const members = trip.members.flatMap((m) =>
-      m.role === 'owner' ? [] : [{ user: m.user, role: m.role }],
-    )
-    if (!remove && trip.members.some((m) => m.user === user))
-      throw Error('This person already has access.')
-    await api
-      .trip(trip.id)
-      .members(
-        remove ? members.filter((m) => m.user !== user) : [...members, { user, role: 'viewer' }],
-        trip.revision,
-      )
+  async function changeMember(user: string, role?: InviteRole) {
+    await api.trip(trip.id).members(changeMembership(trip.members, user, role), trip.revision)
     await load(trip.id)
-    open('My trips')
+    open('Trip access')
   }
   async function submit(f: FormData) {
     const get = (k: string) => String(f.get(k) || '').trim()
@@ -940,7 +977,7 @@ export default function Journal({
           key={trip.id}
           tripId={trip.id}
           routeDetails={trip.routeDetails}
-          canEdit={trip.myRole === 'owner'}
+          canEdit={canEdit && !guest}
           revision={trip.revision}
           onChanged={async () => {
             const updated = await api.trip(trip.id).read()
@@ -1015,7 +1052,14 @@ export default function Journal({
         </div>
       </header>
       <main className="journal">
-        {error && !panel && <p role="alert">{error}</p>}
+        {error && !panel && (
+          <p role="alert">
+            {error}{' '}
+            {error.includes('Refresh before') && (
+              <Button onClick={() => void run(() => load(trip.id))}>Refresh trip</Button>
+            )}
+          </p>
+        )}
         {!signed && !checkingTrip && (
           <aside className="account-offer free-trip-offer" aria-labelledby="free-trip-heading">
             <div>
@@ -1083,14 +1127,19 @@ export default function Journal({
                 ) : (
                   <>
                     <div>
-                      <h2>Follow this trip for free</h2>
+                      <h2>Join this trip for free</h2>
                       <p>
-                        Ask the trip owner to send you a personal invite link. Open it after
-                        creating an account to see the dates, itinerary and logbook.
+                        Sign in or create a free account to accept your invitation. If you received
+                        an email, use that address.
                       </p>
                     </div>
                     <div>
                       {freeSignup}
+                      {appInvite && (
+                        <Button variant="outline" asChild>
+                          <a href={appInvite}>Open in Wanderwheel</a>
+                        </Button>
+                      )}
                       <Button variant="ghost" onClick={() => open('Sign in')}>
                         Sign in to view trip
                       </Button>
@@ -1345,7 +1394,14 @@ export default function Journal({
               </>
             )}
           </DialogDescription>
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p role="alert">
+              {error}{' '}
+              {error.includes('Refresh before') && (
+                <Button onClick={() => void run(() => load(trip.id))}>Refresh trip</Button>
+              )}
+            </p>
+          )}
           {panel === 'Route spot' && item && (
             <>
               <p>{item.kind} · {item.note && date(item.note, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
@@ -1397,49 +1453,51 @@ export default function Journal({
               </div>
             </>
           )}
-          {['Delete trip', 'Delete day', 'Delete entry'].includes(panel) && canDelete && (
-            <>
-              <p>
-                {panel === 'Delete trip'
-                  ? `Permanently delete “${trip.title}” and all its days, stops, rides, and location shares?`
-                  : panel === 'Delete day'
-                    ? `Permanently delete ${day.city} (${day.date}) and all stops and rides on this day?`
-                    : `Permanently delete “${item?.name}”?${item?.kind === 'ride' ? '' : ' Any linked ride will stay in your logbook.'}`}
-              </p>
-              <p>
-                This cannot be undone.
-                {panel !== 'Delete trip' &&
-                  ' Saved AI plan versions will be reset so deleted records cannot be restored.'}
-              </p>
-              <Button
-                variant="destructive"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    const client = api.trip(trip.id)
-                    if (panel === 'Delete trip') {
-                      await client.delete(trip.revision)
-                      window.location.assign('/')
-                      return
-                    }
-                    if (panel === 'Delete day') await client.deleteDay(day.id, trip.revision)
-                    else if (item?.revision !== undefined) {
-                      if (item.kind === 'ride') await client.deleteRide(item.id, item.revision)
-                      else await client.deleteStop(item.id, item.revision)
-                    } else throw Error('Choose a saved entry to delete.')
-                    seq.current++
-                    await load(trip.id)
-                    refresh((value) => value + 1)
-                  })
-                }
-              >
-                {busy ? 'Deleting…' : 'Delete permanently'}
-              </Button>
-              <Button variant="outline" disabled={busy} onClick={() => open('')}>
-                Cancel
-              </Button>
-            </>
-          )}
+          {['Delete trip', 'Delete day', 'Delete entry'].includes(panel) &&
+            canDelete &&
+            (panel !== 'Delete trip' || trip.myRole === 'owner') && (
+              <>
+                <p>
+                  {panel === 'Delete trip'
+                    ? `Permanently delete “${trip.title}” and all its days, stops, rides, and location shares?`
+                    : panel === 'Delete day'
+                      ? `Permanently delete ${day.city} (${day.date}) and all stops and rides on this day?`
+                      : `Permanently delete “${item?.name}”?${item?.kind === 'ride' ? '' : ' Any linked ride will stay in your logbook.'}`}
+                </p>
+                <p>
+                  This cannot be undone.
+                  {panel !== 'Delete trip' &&
+                    ' Saved AI plan versions will be reset so deleted records cannot be restored.'}
+                </p>
+                <Button
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      const client = api.trip(trip.id)
+                      if (panel === 'Delete trip') {
+                        await client.delete(trip.revision)
+                        window.location.assign('/')
+                        return
+                      }
+                      if (panel === 'Delete day') await client.deleteDay(day.id, trip.revision)
+                      else if (item?.revision !== undefined) {
+                        if (item.kind === 'ride') await client.deleteRide(item.id, item.revision)
+                        else await client.deleteStop(item.id, item.revision)
+                      } else throw Error('Choose a saved entry to delete.')
+                      seq.current++
+                      await load(trip.id)
+                      refresh((value) => value + 1)
+                    })
+                  }
+                >
+                  {busy ? 'Deleting…' : 'Delete permanently'}
+                </Button>
+                <Button variant="outline" disabled={busy} onClick={() => open('')}>
+                  Cancel
+                </Button>
+              </>
+            )}
           {panel === 'Details' && item && (
             <>
               <p>
@@ -1542,14 +1600,20 @@ export default function Journal({
                   </Button>
                 ),
               )}
-              {!guest && trip.myRole === 'owner' && (
+              {canDelete && (
                 <>
                   <Button variant="outline" onClick={() => open('Trip progress')}>
                     Update trip progress
                   </Button>
-                  <Button variant="destructive" disabled={busy} onClick={() => open('Delete trip')}>
-                    Delete trip
-                  </Button>
+                  {trip.myRole === 'owner' && (
+                    <Button
+                      variant="destructive"
+                      disabled={busy}
+                      onClick={() => open('Delete trip')}
+                    >
+                      Delete trip
+                    </Button>
+                  )}
                 </>
               )}
               <Button onClick={() => open('New trip')}>{followerId ? 'Plan my free trip' : 'New trip'}</Button>
@@ -1568,7 +1632,21 @@ export default function Journal({
           )}
           {panel === 'Trip access' && trip.myRole === 'owner' && (
             <>
-              <p>Send or copy a fresh link for each guest. It grants viewer access after sign-in and expires in 14 days.</p>
+              <label>
+                Invite access
+                <select
+                  disabled={busy}
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as InviteRole)}
+                >
+                  <option value="viewer">View only</option>
+                  <option value="editor">Can edit and manage trip</option>
+                </select>
+              </label>
+              <p>
+                Each link works once and expires in 14 days. Anyone with a copied link can accept
+                it. Send by email to limit access to one address.
+              </p>
               <form
                 onSubmit={(event) => {
                   event.preventDefault()
@@ -1577,7 +1655,7 @@ export default function Journal({
                   setInviteStatus('')
                   void run(async () => {
                     try {
-                      await api.trip(trip.id).sendInvite(email)
+                      await api.trip(trip.id).sendInvite(email, inviteRole)
                     } catch (error) {
                       if (error instanceof MobileError) {
                         if (error.code === 'INVITE_EMAIL_UNAVAILABLE')
@@ -1606,10 +1684,20 @@ export default function Journal({
                 onClick={() => {
                   setInviteStatus('')
                   void run(async () => {
-                    const { slug, tripId, token } = await api.trip(trip.id).inviteLink()
+                    const { slug, tripId, token } = await api.trip(trip.id).inviteLink(inviteRole)
                     if (!slug) throw Error('This trip does not have a share page yet.')
-                    const draft = inviteEmail(window.location.origin, trip.title, slug, tripId, token)
-                    await navigator.clipboard.writeText('Subject: ' + draft.subject + '\n\n' + draft.text)
+                    const draft = inviteEmail(
+                      window.location.origin,
+                      trip.title,
+                      slug,
+                      tripId,
+                      token,
+                      undefined,
+                      inviteRole,
+                    )
+                    await navigator.clipboard.writeText(
+                      'Subject: ' + draft.subject + '\n\n' + draft.text,
+                    )
                     setInviteStatus('Invite email copied.')
                   })
                 }}
@@ -1617,10 +1705,51 @@ export default function Journal({
                 Copy invite email
               </Button>
               {inviteStatus && <p role="status">{inviteStatus}</p>}
-              {trip.members.filter((m) => m.role === 'viewer').map((m) => (
-                <Button key={m.user} disabled={busy} variant="outline" onClick={() => void run(() => changeViewer(m.user, true))}>
-                  Remove viewer
-                </Button>
+              <h3>People with access</h3>
+              {trip.members.map((m) => (
+                <div key={m.user}>
+                  <strong>{m.name || m.email || m.user}</strong> · {m.role}
+                  {m.role !== 'owner' && (
+                    <>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() =>
+                            changeMember(m.user, m.role === 'editor' ? 'viewer' : 'editor'),
+                          )
+                        }
+                      >
+                        {m.role === 'editor' ? 'Make viewer' : 'Make editor'}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void run(() => changeMember(m.user))}
+                      >
+                        Remove
+                      </Button>
+                    </>
+                  )}
+                </div>
+              ))}
+              {pending.length > 0 && <h3>Pending invites</h3>}
+              {pending.map((i) => (
+                <div key={i.id}>
+                  {i.email || 'Link ' + i.id.slice(0, 6)} · {i.role} · expires{' '}
+                  {new Date(i.expiresAt).toLocaleDateString()}
+                  <Button
+                    disabled={busy}
+                    variant="outline"
+                    onClick={() =>
+                      void run(async () => {
+                        await api.trip(trip.id).revokeInvite(i.id)
+                      })
+                    }
+                  >
+                    Revoke
+                  </Button>
+                </div>
               ))}
             </>
           )}

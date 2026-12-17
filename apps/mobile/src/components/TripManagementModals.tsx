@@ -1,3 +1,5 @@
+import { useServer } from '@/config/ServerProvider'
+import { changeMembership, type PendingInvite, type InviteRole } from '@web/lib/wanderwheel/client'
 import React, { useEffect, useState } from 'react'
 import {
   ActivityIndicator,
@@ -62,6 +64,12 @@ export function TripManagementModals({ modal, onClose }: Props) {
     updateTrip,
     deleteTrip,
     sendInvite,
+    members,
+    accessClient,
+    revision,
+    refresh,
+    tripId,
+    myRole,
     createInviteLink,
   } = useTrip()
 
@@ -93,6 +101,41 @@ export function TripManagementModals({ modal, onClose }: Props) {
     String(Math.round(traveledDistanceM / 1609.344)),
   )
 
+  const { origin: serverOrigin } = useServer()
+  const [role, setRole] = useState<InviteRole>('viewer')
+  const [pending, setPending] = useState<PendingInvite[]>([])
+  useEffect(() => {
+    if (modal !== 'trip-access' || busy || myRole !== 'owner') return
+    let active = true
+    accessClient()
+      .invites()
+      .then((items) => {
+        if (active) setPending(items)
+      })
+      .catch(() => {
+        if (active) setError('Cannot load pending invites.')
+      })
+    return () => {
+      active = false
+    }
+  }, [modal, busy, myRole, accessClient])
+  useEffect(() => {
+    setRole('viewer')
+    setPending([])
+  }, [modal, tripId])
+  async function manage(fn: () => Promise<unknown>) {
+    setBusy(true)
+    setError(null)
+    try {
+      await fn()
+      await refresh()
+    } catch {
+      await refresh()
+      setError('Access could not be updated. Review the list and retry.')
+    } finally {
+      setBusy(false)
+    }
+  }
   // Trip access state
   const [inviteEmail, setInviteEmail] = useState('')
 
@@ -266,7 +309,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
     setError(null)
     setFeedback(null)
     try {
-      await sendInvite(email)
+      await sendInvite(email, role)
       setInviteEmail('')
       setFeedback(`Invite sent to ${email}.`)
     } catch (cause) {
@@ -281,13 +324,14 @@ export function TripManagementModals({ modal, onClose }: Props) {
     setError(null)
     setFeedback(null)
     try {
-      const { slug, tripId, token } = await createInviteLink()
-      const url = slug
-        ? `https://wanderwheel.formable.app/trips/${slug}?invite=${encodeURIComponent(token)}`
-        : `https://wanderwheel.formable.app/trips/${tripId}?invite=${encodeURIComponent(token)}`
+      const { slug, tripId, token } = await createInviteLink(role)
+      if (!serverOrigin) throw Error('No server selected.')
+      const url = new URL('/trips/' + encodeURIComponent(slug || tripId), serverOrigin)
+      url.searchParams.set('trip', tripId)
+      url.searchParams.set('invite', token)
       await Share.share({
         message: `Join my Wanderwheel trip "${title}": ${url}`,
-        url,
+        url: url.href,
       })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create invite link.')
@@ -636,12 +680,31 @@ export function TripManagementModals({ modal, onClose }: Props) {
               </>
             )}
 
-            {modal === 'trip-access' && (
+            {modal === 'trip-access' && myRole === 'owner' && (
               <>
                 <Text style={[styles.helperText, { color: colors.dim, fontFamily: fonts.body }]}>
-                  Send or share a fresh invite link. It grants viewer access after sign-in and
-                  expires in 14 days.
+                  Each link works once for 14 days. Email an invite to restrict it to one address.
                 </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {(['viewer', 'editor'] as const).map((value) => (
+                    <TouchableOpacity
+                      key={value}
+                      disabled={busy}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: role === value }}
+                      onPress={() => setRole(value)}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        backgroundColor: role === value ? colors.rust : colors.surface,
+                      }}
+                    >
+                      <Text style={{ color: role === value ? 'white' : colors.ink }}>
+                        {value === 'viewer' ? 'View only' : 'Can manage'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
                 <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
                   GUEST EMAIL
                 </Text>
@@ -682,6 +745,64 @@ export function TripManagementModals({ modal, onClose }: Props) {
                     Share invite link
                   </Text>
                 </TouchableOpacity>
+                <Text style={[styles.label, { color: colors.dim }]}>PEOPLE WITH ACCESS</Text>
+                {members.map((m) => (
+                  <View key={m.user}>
+                    <Text style={{ color: colors.ink }}>
+                      {m.name || m.email || m.user} · {m.role}
+                    </Text>
+                    {m.role !== 'owner' && (
+                      <View style={{ flexDirection: 'row', gap: 18 }}>
+                        <TouchableOpacity
+                          disabled={busy}
+                          onPress={() =>
+                            void manage(() =>
+                              accessClient().members(
+                                changeMembership(
+                                  members,
+                                  m.user,
+                                  m.role === 'editor' ? 'viewer' : 'editor',
+                                ),
+                                revision,
+                              ),
+                            )
+                          }
+                        >
+                          <Text style={{ color: colors.rust, paddingVertical: 12 }}>
+                            {m.role === 'editor' ? 'Make viewer' : 'Make editor'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          disabled={busy}
+                          onPress={() =>
+                            void manage(() =>
+                              accessClient().members(changeMembership(members, m.user), revision),
+                            )
+                          }
+                        >
+                          <Text style={{ color: colors.rust, paddingVertical: 12 }}>Remove</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                ))}
+                {pending.length > 0 && (
+                  <Text style={[styles.label, { color: colors.dim }]}>PENDING INVITES</Text>
+                )}
+                {pending.map((i) => (
+                  <View key={i.id}>
+                    <Text style={{ color: colors.ink }}>
+                      {i.email || 'Link ' + i.id.slice(0, 6)} · {i.role} · expires{' '}
+                      {new Date(i.expiresAt).toLocaleDateString()}
+                    </Text>
+                    <TouchableOpacity
+                      disabled={busy}
+                      onPress={() => void manage(() => accessClient().revokeInvite(i.id))}
+                    >
+                      <Text style={{ color: colors.rust, paddingVertical: 12 }}>Revoke</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
               </>
             )}
 

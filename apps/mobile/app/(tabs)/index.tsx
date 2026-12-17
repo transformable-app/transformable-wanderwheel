@@ -52,6 +52,7 @@ export default function TodayScreen() {
     traveledDistanceM,
     refresh,
     isSyncing,
+    canEdit,
   } = useTrip()
   const milesTraveled = Math.round(traveledDistanceM / 1609.344).toLocaleString('en-US')
   const milesToGo = Math.max(
@@ -181,26 +182,31 @@ export default function TodayScreen() {
         <DayStrip days={days} selectedIndex={dayIndex} onSelect={setDayIndex} />
 
         {/* Quick Actions */}
-        <View style={styles.actions}>
-          <TouchableOpacity
-            onPress={() => setModal({ kind: 'add-stop' })}
-            style={[styles.actionBtn, { backgroundColor: colors.rust }]}
-          >
-            <Plus size={18} color="#ffffff" />
-            <Text style={[styles.actionLabel, { color: '#ffffff', fontFamily: fonts.body }]}>
-              Add Stop
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setModal({ kind: 'log-ride' })}
-            style={[styles.actionBtn, { backgroundColor: colors.surface, borderColor: colors.rule, borderWidth: 1 }]}
-          >
-            <Bike size={18} color={colors.rust} />
-            <Text style={[styles.actionLabel, { color: colors.ink, fontFamily: fonts.body }]}>
-              Log Ride
-            </Text>
-          </TouchableOpacity>
-        </View>
+        {canEdit && (
+          <View style={styles.actions}>
+            <TouchableOpacity
+              onPress={() => setModal({ kind: 'add-stop' })}
+              style={[styles.actionBtn, { backgroundColor: colors.rust }]}
+            >
+              <Plus size={18} color="#ffffff" />
+              <Text style={[styles.actionLabel, { color: '#ffffff', fontFamily: fonts.body }]}>
+                Add Stop
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setModal({ kind: 'log-ride' })}
+              style={[
+                styles.actionBtn,
+                { backgroundColor: colors.surface, borderColor: colors.rule, borderWidth: 1 },
+              ]}
+            >
+              <Bike size={18} color={colors.rust} />
+              <Text style={[styles.actionLabel, { color: colors.ink, fontFamily: fonts.body }]}>
+                Log Ride
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Timeline */}
         <View style={styles.section}>

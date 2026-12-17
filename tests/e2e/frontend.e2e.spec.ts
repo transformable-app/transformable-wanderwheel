@@ -332,3 +332,71 @@ test('mobile public link keeps the trip preview through free signup', async ({ p
   await expect(page.locator('time,.strip,.spread,footer,nav')).toHaveCount(0)
   await expect(page).toHaveURL(url)
 })
+
+test('an owner invites a free editor who updates the shared trip', async ({ page }) => {
+  const origin = process.env.WW_E2E_ORIGIN || 'http://localhost:3000'
+  const trip = {
+    ...fixture.trip,
+    id: 'b'.repeat(24),
+    slug: 'family-abcdef1234567890',
+    originPoint: [-81, 41],
+    days: [fixture.day],
+    members: [],
+    status: 'active',
+  }
+  let joined = false,
+    guestSession = false
+  await page.route('**/api/users/me', (r) =>
+    r.fulfill({ json: { user: { id: guestSession ? 'editor' : 'owner' } } }),
+  )
+  await page.route('https://**/*', (r) => r.abort())
+  await page.route('**/api/mobile/v1/**', async (r) => {
+    const request = r.request()
+    const path = new URL(request.url()).pathname
+    if (path.endsWith('/invite-email')) {
+      expect(request.postDataJSON()).toEqual({ email: 'guest@example.com', role: 'editor' })
+      return r.fulfill({ json: { sent: true } })
+    }
+    if (path.endsWith('/invite-redeem')) {
+      expect(request.postDataJSON()).toEqual({ token: 'single-use' })
+      joined = true
+      trip.myRole = 'editor'
+      return r.fulfill({ json: { ok: true, role: 'editor', tripId: trip.id } })
+    }
+    const json = path.endsWith('/invites')
+      ? []
+      : path.endsWith('/trips')
+        ? { docs: [trip], followerId: joined ? 'editor' : undefined }
+        : path.endsWith(trip.id)
+          ? trip
+          : path.includes('/days/')
+            ? { ...fixture, trip }
+            : { docs: [] }
+    return r.fulfill({ json })
+  })
+  await page.goto(origin)
+  await page.getByRole('button', { name: 'Trip access' }).click()
+  await page.getByLabel('Invite access').selectOption('editor')
+  await page.getByLabel('Guest email').fill('guest@example.com')
+  await page.getByRole('button', { name: 'Send invite' }).click()
+  await expect(page.getByText('Invite sent to guest@example.com.')).toBeVisible()
+  guestSession = true
+  await page.goto(
+    origin +
+      '/trips/' +
+      trip.slug +
+      '?trip=' +
+      trip.id +
+      '&invite=single-use&email=guest@example.com',
+  )
+  await expect(page).toHaveURL(origin + '/trips/' + trip.slug)
+  await page.getByRole('button', { name: 'My trips' }).click()
+  await expect(page.getByRole('button', { name: 'Delete trip' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Update trip progress' }).click()
+  await page.getByLabel('Miles traveled').fill('10')
+  const patch = page.waitForRequest(
+    (req) => req.method() === 'PATCH' && req.url().endsWith(trip.id),
+  )
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  expect((await patch).postDataJSON()).toMatchObject({ traveledDistanceM: 16093 })
+})

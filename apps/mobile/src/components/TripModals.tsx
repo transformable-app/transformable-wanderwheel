@@ -100,6 +100,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
     setDayIndex,
     timeline,
     isDemo,
+    canEdit,
     createStop,
     updateStop,
     deleteStop,
@@ -397,7 +398,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
     }
   }
 
-  if (!modal) return null
+  if (!modal || (!canEdit && modal.kind !== 'details')) return null
 
   const isForm = ['add-stop', 'log-stop', 'log-ride', 'reschedule'].includes(modal.kind)
   const itemDay = days.find((d) => d.id === item?.dayId) ?? currentDay
@@ -476,7 +477,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
                   </Text>
                 )}
 
-                {!isDemo && item.revision !== undefined && (
+                {canEdit && !isDemo && item.revision !== undefined && (
                   <View style={styles.sectionGap}>
                     <TouchableOpacity
                       disabled={busy}
@@ -508,7 +509,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
                   </View>
                 )}
 
-                {item.status !== 'logged' && item.kind !== 'ride' && (
+                {canEdit && item.status !== 'logged' && item.kind !== 'ride' && (
                   <View style={styles.sectionGap}>
                     <TouchableOpacity
                       disabled={busy}
@@ -548,7 +549,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
                   </View>
                 )}
 
-                {(item.revision !== undefined || isDemo) && (
+                {canEdit && (item.revision !== undefined || isDemo) && (
                   <TouchableOpacity
                     disabled={busy}
                     onPress={() => onChangeModal({ kind: 'delete', item })}

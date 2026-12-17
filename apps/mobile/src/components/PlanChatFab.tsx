@@ -43,7 +43,7 @@ export function PlanChatFab() {
   const [answers, setAnswers] = useState<{ message: string; reply: string }[]>([])
   const scrollRef = useRef<ScrollView>(null)
 
-  const canEdit = myRole === 'owner'
+  const canEdit = myRole === 'owner' || myRole === 'editor'
   const isProfileTab = segments[segments.length - 1] === 'profile'
   const visible = Boolean(session && !isDemoMode && tripId && origin && token && !isProfileTab)
 
@@ -497,7 +497,7 @@ export function PlanChatFab() {
               ) : (
                 <View style={[styles.readOnlyBar, { borderTopColor: colors.rule }]}>
                   <Text style={[styles.introText, { color: colors.dim, fontFamily: fonts.body }]}>
-                    The trip owner can change and restore this plan.
+                    Trip owners and editors can change and restore this plan.
                   </Text>
                 </View>
               ))}

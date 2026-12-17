@@ -12,6 +12,8 @@ import {
 } from 'react-native'
 import { router } from 'expo-router'
 import { ArrowRight, Compass, KeyRound, Server } from 'lucide-react-native'
+import { createApiClient } from '@/lib/api'
+import { MobileError } from '@web/lib/wanderwheel/client'
 import { useSession } from '@/auth/AuthProvider'
 import { useServer } from '@/config/ServerProvider'
 import { useTheme } from '@/theme/ThemeProvider'
@@ -22,6 +24,7 @@ export default function SignInScreen() {
   const { colors } = useTheme()
   const auth = useSession()
   const server = useServer()
+  const [signup, setSignup] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -32,6 +35,18 @@ export default function SignInScreen() {
     setBusy(true)
     setError(null)
     try {
+      if (signup && server.origin) {
+        if (password.length < 12 || password.length > 128)
+          throw Error('Use a password of 12 to 128 characters.')
+        try {
+          await createApiClient(server.origin).registerFree(email.trim(), password)
+        } catch (e) {
+          if (e instanceof MobileError && e.status === 409)
+            throw Error('This email already has an account. Sign in instead.')
+          throw Error('Could not create an account. Check your email address and try again.')
+        }
+        setSignup(false)
+      }
       await auth.signIn(email.trim(), password)
       router.replace('/(tabs)')
     } catch (cause) {
@@ -70,14 +85,15 @@ export default function SignInScreen() {
           </View>
 
           <Text style={[styles.kicker, { color: colors.rust, fontFamily: fonts.body }]}>
-            WELCOME BACK
+            {signup ? 'CREATE A FREE ACCOUNT' : 'WELCOME BACK'}
           </Text>
           <Text style={[styles.title, { color: colors.ink, fontFamily: fonts.display }]}>
             Your trip journal, with you.
           </Text>
           <Text style={[styles.subtitle, { color: colors.dim, fontFamily: fonts.body }]}>
-            Sign in with your Wanderwheel account to sync trips, stops, and live rides—or explore
-            in demo mode offline.
+            {signup
+              ? 'Use the address that received your invitation and a password of at least 12 characters.'
+              : 'Sign in to sync trips, stops and rides, or explore in demo mode offline.'}
           </Text>
 
           {server.origin && (
@@ -153,9 +169,21 @@ export default function SignInScreen() {
               ]}
             >
               <Text style={[styles.primaryBtnText, { fontFamily: fonts.body }]}>
-                {busy ? 'Signing in…' : 'Sign in'}
+                {busy ? 'Please wait…' : signup ? 'Create free account' : 'Sign in'}
               </Text>
               <ArrowRight size={16} color="#ffffff" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => {
+                setSignup(!signup)
+                setError(null)
+              }}
+            >
+              <Text style={{ color: colors.rust, textAlign: 'center', padding: 10 }}>
+                {signup ? 'Already have an account? Sign in' : 'Create a free account'}
+              </Text>
             </TouchableOpacity>
           </View>
 

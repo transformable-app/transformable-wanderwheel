@@ -1,5 +1,13 @@
 import React, { useState } from 'react'
-import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import {
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 import Constants from 'expo-constants'
 import { router } from 'expo-router'
 import { Check, LogIn, LogOut, Plus, RefreshCw, Server, Settings2, Share2, Trash2 } from 'lucide-react-native'
@@ -28,8 +36,10 @@ export default function ProfileScreen() {
     pendingSyncCount,
     refresh,
     selectTrip,
+    acceptInvite,
     clearCache,
   } = useTrip()
+  const [link, setLink] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [tripModal, setTripModal] = useState<TripManagementModalKind | null>(null)
@@ -103,6 +113,37 @@ export default function ProfileScreen() {
           {session ? 'Your Wanderwheel' : 'Demo mode.'}
         </Text>
 
+        {session && !isDemoMode && (
+          <View style={[styles.card, { borderColor: colors.rule }]}>
+            <TextInput
+              placeholder="Paste a trip invite link"
+              placeholderTextColor={colors.dim}
+              style={{ color: colors.ink, padding: 12 }}
+              value={link}
+              onChangeText={setLink}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TouchableOpacity
+              style={[styles.tripActionBtn, { borderColor: colors.rule }]}
+              disabled={busy || !link.trim()}
+              onPress={async () => {
+                setBusy(true)
+                try {
+                  await acceptInvite(link)
+                  setLink('')
+                  setFeedback('Trip joined.')
+                } catch {
+                  setFeedback('Check the invite, your account email and the selected server.')
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              <Text style={{ color: colors.rust }}>Accept invite link</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {!isDemo && (
           <>
             <Text style={[styles.sectionLabel, { color: colors.rust, fontFamily: fonts.body }]}>
@@ -165,7 +206,7 @@ export default function ProfileScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                {myRole === 'owner' && tripId && (
+                {(myRole === 'owner' || myRole === 'editor') && tripId && (
                   <>
                     <TouchableOpacity
                       accessibilityRole="button"
@@ -182,7 +223,10 @@ export default function ProfileScreen() {
                         Update trip progress
                       </Text>
                     </TouchableOpacity>
-
+                  </>
+                )}
+                {myRole === 'owner' && tripId && (
+                  <>
                     <TouchableOpacity
                       accessibilityRole="button"
                       onPress={() => setTripModal('trip-access')}

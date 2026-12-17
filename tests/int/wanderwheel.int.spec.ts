@@ -1,6 +1,6 @@
 // @vitest-environment node
 import type { MongooseAdapter } from '@payloadcms/db-mongodb'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { getPayload, handleEndpoints } from 'payload'
 import config from '@/payload.config'
@@ -228,15 +228,14 @@ it.skipIf(!usesTestDatabase)(
       docs: [],
       followerId,
     })
-    await call(root, 'POST', data, follower.token, 403)
+    await call(root, 'POST', data, follower.token, 201)
     await call(path, 'GET', undefined, follower.token, 404)
-    await call(path + '/members', 'PUT', [{ user: followerId, role: 'editor' }], me.token, 422)
     await call(path + '/members', 'PUT', [
       { user: other.user.id, role: 'viewer' },
       { user: followerId, role: 'viewer' },
     ])
     expect((await call(path, 'GET', undefined, follower.token)).myRole).toBe('viewer')
-    expect((await call(root, 'GET', undefined, follower.token)).docs).toHaveLength(1)
+    expect((await call(root, 'GET', undefined, follower.token)).docs).toHaveLength(2)
     await call(path + '/stops', 'POST', entry, follower.token, 403)
     await call(path + '/members', 'PUT', [], follower.token, 403)
     await call(path, 'GET', undefined, other.token)
@@ -567,6 +566,178 @@ it.skipIf(!usesTestDatabase)(
     for (const collection of ['stops', 'rides', 'trip-shares'] as const) {
       expect(await db[collection].countDocuments({ trip: trip.id })).toBe(0)
     }
+  },
+  30000,
+)
+
+it.skipIf(!usesTestDatabase)(
+  'manages family access with single-use trip invites',
+  async () => {
+    const payload = await getPayload({ config })
+    const password = randomUUID()
+    const email = () => randomUUID() + '@example.com'
+    await payload.create({ collection: 'users', data: { email: email(), password } })
+    const customer =
+      (await payload.find({ collection: 'roles', where: { name: { equals: 'Customer' } } }))
+        .docs[0] ?? (await payload.create({ collection: 'roles', data: { name: 'Customer' } }))
+    async function account() {
+      const user = await payload.create({
+        collection: 'users',
+        data: { email: email(), password, roles: [customer.id] },
+      })
+      const { token } = await payload.login({
+        collection: 'users',
+        data: { email: user.email, password },
+      })
+      return { user, token }
+    }
+    const me = await account(),
+      other = await account()
+    const call = async (
+      path: string,
+      method = 'GET',
+      body?: unknown,
+      token = me.token,
+      status: number | number[] = 200,
+      revision = 1,
+    ) => {
+      const response = await handleEndpoints({
+        config,
+        request: new Request('http://localhost:3000/api/' + path, {
+          method,
+          headers: {
+            authorization: 'JWT ' + token,
+            'content-type': 'application/json',
+            'if-match': JSON.stringify(String(revision)),
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        }),
+      })
+      const result = response.status === 204 ? null : await response.json()
+      expect([status].flat(), JSON.stringify(result)).toContain(response.status)
+      return result
+    }
+    const root = 'mobile/v1/trips'
+    const date = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10)
+    const { number: _number, ...rest } = fixture.day
+    const day = { ...rest, date }
+    const data = {
+      clientId: randomUUID(),
+      title: 'Chicago',
+      origin: 'Philadelphia',
+      originPoint: [-75, 40],
+      days: [day],
+      currentDayId: day.id,
+      plannedDistanceM: 100,
+      traveledDistanceM: 0,
+      status: 'active',
+    }
+    const trip = await call(root, 'POST', data, me.token, 201)
+    const path = root + '/' + trip.id
+    const entry = {
+      clientId: randomUUID(),
+      dayId: day.id,
+      name: 'Riverfront',
+      kind: 'trail',
+      scheduledAt: date + 'T15:30:00Z',
+    }
+    const freeEmail = email()
+    const registration = await register(
+      new Request('http://localhost/api/wanderwheel/account', {
+        method: 'POST',
+        body: JSON.stringify({ email: freeEmail, password, plan: 'follower' }),
+      }),
+    )
+    expect(registration.status).toBe(200)
+    const follower = await payload.login({
+      collection: 'users',
+      data: { email: freeEmail, password },
+    })
+    expect(follower.user?.roleNames?.sort()).toEqual(['Customer', 'Wanderwheel Follower'])
+    const followerId = follower.user!.id
+    expect(await call(root, 'GET', undefined, follower.token)).toMatchObject({
+      docs: [],
+      followerId,
+    })
+    await call(root, 'POST', data, follower.token, 201)
+    await call(root, 'POST', { ...data, clientId: randomUUID() }, follower.token, 402)
+    await call(path, 'GET', undefined, follower.token, 404)
+    await call(path + '/members', 'PUT', [
+      { user: other.user.id, role: 'viewer' },
+      { user: followerId, role: 'viewer' },
+    ])
+    expect((await call(path, 'GET', undefined, follower.token)).myRole).toBe('viewer')
+    expect((await call(root, 'GET', undefined, follower.token)).docs).toHaveLength(2)
+    await call(path + '/stops', 'POST', entry, follower.token, 403)
+    await call(path + '/members', 'PUT', [], follower.token, 403)
+    await call(path, 'GET', undefined, other.token)
+    const revoked = await call(path + '/invite-link', 'POST', {})
+    expect(revoked.role).toBe('viewer')
+    await call(path + '/invites/' + revoked.inviteId, 'DELETE')
+    await call(path + '/invite-redeem', 'POST', { token: revoked.token }, other.token, 403)
+    const link = await call(path + '/invite-link', 'POST', { role: 'editor' })
+    expect(await call(path + '/invites')).toEqual([
+      { id: link.inviteId, role: 'editor', expiresAt: link.expiresAt },
+    ])
+    await call(path + '/invite-redeem', 'POST', { token: link.token }, follower.token)
+    await call(path + '/invite-redeem', 'POST', { token: link.token }, other.token, 403)
+    const shared = await call(path, 'GET', undefined, follower.token)
+    expect(shared.myRole).toBe('editor')
+    expect(shared.members.every((m: { email?: string }) => !m.email)).toBe(true)
+    await call(path, 'PATCH', { title: 'Family trip' }, follower.token, 200, shared.revision)
+    await call(path, 'PATCH', { title: 'Conflict' }, me.token, 412, shared.revision)
+    await call(path + '/invite-link', 'POST', {}, follower.token, 403)
+    await call(path + '/members', 'PUT', [], follower.token, 403)
+    await call(path, 'DELETE', undefined, follower.token, 403)
+    const added = await call(
+      path + '/stops',
+      'POST',
+      { ...entry, clientId: randomUUID() },
+      follower.token,
+      201,
+    )
+    const ride = await call(path + '/rides', 'POST', {
+      clientId: randomUUID(), dayId: day.id, name: 'Family ride', source: 'timer',
+      durationS: 1200, distanceM: 4000, startedAt: entry.scheduledAt,
+    }, follower.token, 201)
+    await call(path + '/rides/' + ride.id, 'DELETE', undefined, follower.token, 204)
+    await call(path + '/stops/' + added.id, 'DELETE', undefined, follower.token, 204)
+
+    vi.stubEnv('SMTP_HOST', 'test.invalid')
+    vi.stubEnv('SMTP_FROM_ADDRESS', 'test@example.com')
+    vi.stubEnv('SERVER_URL', 'https://test.invalid')
+    const send = vi.spyOn(payload, 'sendEmail').mockResolvedValue(undefined)
+    try {
+      await call(path + '/invite-email', 'POST', { role: 'editor', email: other.user.email })
+      const message = String(send.mock.calls[0][0].text)
+      const url = new URL(message.split('\n').find((line) => line.startsWith('https://'))!)
+      const token = url.searchParams.get('invite')
+      await call(path + '/invite-redeem', 'POST', { token }, follower.token, 403)
+      await call(path + '/invite-redeem', 'POST', { token }, other.token)
+      expect((await call(path, 'GET', undefined, other.token)).myRole).toBe('editor')
+    } finally {
+      send.mockRestore()
+      vi.unstubAllEnvs()
+    }
+    const latest = await call(path)
+    await call(
+      path + '/members',
+      'PUT',
+      [{ user: followerId, role: 'viewer' }],
+      me.token,
+      200,
+      latest.revision,
+    )
+    await call(path, 'PATCH', { title: 'Denied' }, follower.token, 403, latest.revision + 1)
+    await call(path, 'GET', undefined, other.token, 404)
+    const single = await call(path + '/invite-link', 'POST', { role: 'editor' })
+    const winners = await Promise.all(
+      [other.token, follower.token].map((token) =>
+        call(path + '/invite-redeem', 'POST', { token: single.token }, token, [200,403,412]),
+      ),
+    )
+    expect(winners.filter((result) => result.ok === true)).toHaveLength(1)
+    expect(await call(path + '/invites')).toEqual([])
   },
   30000,
 )

@@ -304,6 +304,9 @@ describe('PlaceLookup and Journal New trip geocoding', () => {
           ],
         })
       }
+      if (url.pathname === '/api/mobile/v1/trips/trip-1/days/day-1') {
+        return Response.json({ timeline: [], nearby: [] })
+      }
       if (url.pathname === '/api/mobile/v1/trips/trip-1') {
         return Response.json({
           id: 'trip-1',

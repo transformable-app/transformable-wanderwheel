@@ -269,7 +269,9 @@ export function PlanChat({ tripId, routeDetails, revision, canEdit, onChanged }:
                 </Button>
               </form>
             ) : (
-              <p className="plan-chat-intro">The trip owner can change and restore this plan.</p>
+              <p className="plan-chat-intro">
+                Trip owners and editors can change and restore this plan.
+              </p>
             ))}
         </div>
       )}

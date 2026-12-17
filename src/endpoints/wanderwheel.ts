@@ -9,7 +9,7 @@ import {
   validatePlan,
   type PlanSnapshot,
 } from '@/lib/wanderwheel/planChat'
-import { createHash, createHmac, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { tripSlug } from '@/lib/wanderwheel/tripSlug'
 import { z } from 'zod'
 import { adminOnly } from '@/access/adminOnly'
@@ -156,11 +156,6 @@ async function handle(req: PayloadRequest, action: string) {
   }
   const uid = user.id
   const follower = user.roleNames?.includes('Wanderwheel Follower')
-  if (
-    follower &&
-    !['me', 'list', 'trip', 'day', 'route', 'log', 'nearby', 'discovery', 'planVersions', 'inviteRedeem', 'create'].includes(action)
-  )
-    fail(403, 'VIEWER_ONLY')
   req.context.wanderwheel = true
   const opts = { req, user, overrideAccess: false, depth: 0 } as const
   const p = req.routeParams ?? {}
@@ -206,16 +201,6 @@ async function handle(req: PayloadRequest, action: string) {
     return Number(match[1])
   }
   const visible: Where = { or: [{ creator: { equals: uid } }, { 'members.user': { equals: uid } }] }
-  const inviteSecret = process.env.PAYLOAD_SECRET
-  const signInvite = (value: string) => createHmac('sha256', inviteSecret || '').update(value).digest('base64url')
-  const verifyInvite = (token: string, tripId: string) => {
-    const [payload, signature] = token.split('.')
-    if (!inviteSecret || !payload || !signature || signInvite(payload) !== signature) return false
-    try {
-      const value = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { trip: string; exp: number }
-      return value.trip === tripId && value.exp > Date.now()
-    } catch { return false }
-  }
   async function summary(t: Trip) {
     const { days, route: _route, ...rest } = s.details.parse(t.body)
     let slug = t.slug
@@ -495,32 +480,70 @@ async function handle(req: PayloadRequest, action: string) {
     return json(await summary(createdTrip), 201)
   }
   const trip = objectId.parse(p.trip)
-  if (action === 'inviteRedeem') {
-    const token = z.string().min(1).max(2048).parse((input as { token?: unknown })?.token)
-    if (!verifyInvite(token, trip)) fail(403, 'INVITE_INVALID')
-    const target = await payload.findByID({ ...opts, collection: 'trips', id: trip, overrideAccess: true, disableErrors: true })
-    if (!target) fail()
-    const members = (target.members ?? []).map((m) => ({ user: id(m.user), role: m.role }))
-    if (!members.some((m) => m.user === uid)) {
-      members.push({ user: uid, role: 'viewer' })
-      // The signed token already binds this operation to the trip. Avoid an additional
-      // creator predicate here: Mongo may represent the relationship as an ObjectId.
-      try {
-        await conditional('trips', trip, target.revision, { members })
-      } catch (error) {
-        // Parallel page initialization may redeem the same link twice. Treat the
-        // losing compare-and-set as success if the winning request added this user.
-        const latest = await payload.findByID({
-          ...opts,
-          collection: 'trips',
-          id: trip,
-          overrideAccess: true,
-          disableErrors: true,
-        })
-        if (!latest?.members?.some((member) => id(member.user) === uid)) throw error
-      }
+  // Keep the bounded invite list and membership on one document so redemption
+  // cannot consume a link without granting access (even on standalone Mongo).
+  const memberRole = z.enum(['viewer', 'editor'])
+  const pendingInvite = z.object({
+    id: z.string(),
+    hash: z.string(),
+    email: z.string().nullish(),
+    role: memberRole,
+    expiresAt: z.string(),
+    creator: z.string(),
+  })
+  const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
+  async function readInvites() {
+    const row = await db.trips.findById(trip, { inviteState: 1, creator: 1 })
+    if (!row) fail()
+    const state = z
+      .object({ version: z.string(), pending: pendingInvite.array() })
+      .nullish()
+      .parse(row.inviteState)
+    return {
+      guard: { 'inviteState.version': state?.version ?? null, creator: row.creator },
+      pending: (state?.pending ?? []).filter(
+        (i) => i.creator === String(row.creator) && Date.parse(i.expiresAt) > Date.now(),
+      ),
     }
-    return json({ ok: true })
+  }
+  if (action === 'inviteRedeem') {
+    const token = z
+      .string()
+      .min(1)
+      .max(2048)
+      .parse((input as { token?: unknown })?.token)
+    const { guard, pending } = await readInvites()
+    const invite = pending.find((i) => i.hash === hashToken(token))
+    if (!invite) fail(403, 'INVITE_INVALID')
+    if (invite.email && invite.email !== user.email.trim().toLowerCase())
+      fail(403, 'INVITE_EMAIL_MISMATCH')
+    const target = await payload.findByID({
+      req,
+      depth: 0,
+      collection: 'trips',
+      id: trip,
+      overrideAccess: true,
+      disableErrors: true,
+    })
+    if (!target) fail()
+    if (id(target.creator) === uid)
+      return json({ ok: true, tripId: trip, slug: target.slug, role: 'owner' })
+    const members = (target.members ?? []).map((m) => ({ user: id(m.user), role: m.role }))
+    const current = members.find((m) => m.user === uid)
+    if (!current) members.push({ user: uid, role: invite.role })
+    else if (invite.role === 'editor') current.role = 'editor'
+    if (members.length > 50) fail(422, 'MEMBER_LIMIT')
+    await conditional(
+      'trips',
+      trip,
+      target.revision,
+      {
+        members,
+        inviteState: { version: randomUUID(), pending: pending.filter((i) => i.id !== invite.id) },
+      },
+      guard,
+    )
+    return json({ ok: true, tripId: trip, slug: target.slug, role: current?.role ?? invite.role })
   }
   const t = (
     await payload.find({
@@ -534,6 +557,11 @@ async function handle(req: PayloadRequest, action: string) {
   const info = await summary(t),
     data = s.details.parse(t.body)
   if (!info.myRole || t.id !== trip) fail()
+  const canManage = info.myRole === 'owner' || info.myRole === 'editor'
+  const managerFilter =
+    info.myRole === 'owner'
+      ? { creator: uid }
+      : { members: { $elemMatch: { user: uid, role: 'editor' } } }
   const chat = readPlanState(t.planChat)
   const effectiveStop = (stop: Stop) => {
     const overlay = chat.stops.find((s) => s.id === stop.id && s.baseRevision === stop.revision)
@@ -542,7 +570,8 @@ async function handle(req: PayloadRequest, action: string) {
       : stop
   }
   if (['tripDelete', 'dayDelete', 'stopDelete', 'rideDelete'].includes(action)) {
-    if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    if (action === 'tripDelete' && info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    if (!canManage) fail(403, 'EDITOR_REQUIRED')
     const revision = expected()
     const adapter = payload.db as MongooseAdapter
     const collection =
@@ -595,7 +624,7 @@ async function handle(req: PayloadRequest, action: string) {
       const session = transaction == null ? undefined : adapter.sessions[transaction]
       if (action === 'dayDelete') {
         const result = await db.trips.updateOne(
-          { _id: trip, creator: uid, revision },
+          { _id: trip, ...managerFilter, revision },
           {
             $set: {
               body: nextBody,
@@ -629,7 +658,7 @@ async function handle(req: PayloadRequest, action: string) {
       } else {
         if (collection !== 'trips') {
           const updated = await db.trips.updateOne(
-            { _id: trip, creator: uid, revision: t.revision },
+            { _id: trip, ...managerFilter, revision: t.revision },
             {
               $set: {
                 planChat: {
@@ -666,7 +695,7 @@ async function handle(req: PayloadRequest, action: string) {
   const versionList = () => chat.versions.map(({ snapshot: _snapshot, ...version }) => version)
   if (action === 'planVersions') return json({ revision: t.revision, versions: versionList() })
   if (action === 'planChat' || action === 'planRollback') {
-    if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    if (!canManage) fail(403, 'EDITOR_REQUIRED')
     const revision = expected()
     if (revision !== t.revision) fail(412, 'REVISION_CONFLICT')
     // Reserve additional history capacity for restores after the chat-edit limit.
@@ -811,7 +840,7 @@ async function handle(req: PayloadRequest, action: string) {
       trip,
       revision,
       { body: next.body, planChat: { stops: next.stops, versions } },
-      { creator: uid },
+      managerFilter,
     )
     void maybeQueueTripEnrichment(
       req,
@@ -827,6 +856,24 @@ async function handle(req: PayloadRequest, action: string) {
   const dayFor = (key: unknown) => data.days.find((d) => d.id === key) ?? fail(422, 'INVALID_DAY')
   const people = [id(t.creator), ...(t.members ?? []).map((m) => id(m.user))]
   if (action === 'trip') {
+    const roster =
+      info.myRole === 'owner'
+        ? (
+            await payload.find({
+              req,
+              collection: 'users',
+              overrideAccess: true,
+              depth: 0,
+              limit: 51,
+              where: { id: { in: people } },
+              select: { name: true, email: true },
+            })
+          ).docs
+        : []
+    function member(user: string, role: string) {
+      const profile = roster.find((person) => person.id === user)
+      return { user, role, name: profile?.name, email: profile?.email }
+    }
     const { docs } = await payload.find({
       ...opts,
       collection: 'stops',
@@ -852,8 +899,8 @@ async function handle(req: PayloadRequest, action: string) {
           : day
       }),
       members: [
-        { user: people[0], role: 'owner' },
-        ...(t.members ?? []).map((m) => ({ user: id(m.user), role: m.role })),
+        member(people[0], 'owner'),
+        ...(t.members ?? []).map((m) => member(id(m.user), m.role)),
       ],
     })
   }
@@ -940,35 +987,75 @@ async function handle(req: PayloadRequest, action: string) {
       }),
     )
   }
-  if (action === 'inviteLink' || action === 'inviteEmail') {
+  if (['inviteLink', 'inviteEmail', 'inviteList', 'inviteRevoke'].includes(action)) {
     if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
-    if (!inviteSecret) fail(503, 'INVITES_UNAVAILABLE')
-    const email = action === 'inviteEmail'
-      ? z.strictObject({ email: z.string().trim().max(254).email() }).parse(input).email.trim().toLowerCase()
-      : undefined
-    const encoded = Buffer.from(
-      JSON.stringify({ trip, exp: Date.now() + 14 * 86400000, nonce: randomUUID(), ...(email ? { email } : {}) }),
-    ).toString('base64url')
-    const token = encoded + '.' + signInvite(encoded)
-    if (action === 'inviteLink') return json({ token, slug: info.slug, tripId: trip })
+    const { guard, pending } = await readInvites()
+    if (String(guard.creator) !== uid) fail(403, 'OWNER_REQUIRED')
+    if (action === 'inviteList')
+      return json(pending.map(({ id, role, email, expiresAt }) => ({ id, role, email, expiresAt })))
+    const save = async (next: typeof pending) => {
+      const result = await db.trips.updateOne(
+        { _id: trip, ...guard },
+        { $set: { inviteState: { version: randomUUID(), pending: next } } },
+      )
+      if (!result.matchedCount) fail(412, 'REVISION_CONFLICT')
+    }
+    if (action === 'inviteRevoke') {
+      if (!pending.some((i) => i.id === p.key)) fail()
+      await save(pending.filter((i) => i.id !== p.key))
+      return json({ ok: true })
+    }
     const site = getConfiguredPublicSiteURL()
-    if (!site || !info.slug || !process.env.SMTP_HOST || !process.env.SMTP_FROM_ADDRESS)
+    const roleInput = memberRole.default('viewer')
+    const { role, email } =
+      action === 'inviteEmail'
+        ? z
+            .strictObject({
+              role: roleInput,
+              email: z.string().trim().max(254).email().toLowerCase(),
+            })
+            .parse(input)
+        : { ...z.strictObject({ role: roleInput }).parse(input ?? {}), email: undefined }
+    if (email && (!site || !info.slug || !process.env.SMTP_HOST || !process.env.SMTP_FROM_ADDRESS))
       fail(503, 'INVITE_EMAIL_UNAVAILABLE')
+    if (pending.length >= 50) fail(422, 'INVITE_LIMIT')
+    const token = randomBytes(32).toString('base64url')
+    const inviteId = randomUUID(),
+      expiresAt = new Date(Date.now() + 14 * 86400000).toISOString()
+    await save([
+      ...pending,
+      {
+        id: inviteId,
+        creator: uid,
+        hash: hashToken(token),
+        role,
+        ...(email ? { email } : {}),
+        expiresAt,
+      },
+    ])
+    if (!email) return json({ token, slug: info.slug, tripId: trip, role, inviteId, expiresAt })
     try {
       await payload.sendEmail({
-        to: email!,
-        ...inviteEmail(site, data.title, info.slug, trip, token, email!),
+        to: email,
+        ...inviteEmail(site!, data.title, info.slug!, trip, token, email, role),
       })
     } catch {
+      await db.trips.updateOne(
+        { _id: trip },
+        {
+          $pull: { 'inviteState.pending': { id: inviteId } },
+          $set: { 'inviteState.version': randomUUID() },
+        },
+      )
       fail(502, 'INVITE_EMAIL_FAILED')
     }
     return json({ sent: true })
   }
   if (action === 'edit' || action === 'members') {
-    if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    if (action === 'members' && info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    if (!canManage) fail(403, 'EDITOR_REQUIRED')
     if (action === 'members') {
-      let members: ReturnType<typeof s.members.parse>
-      members = s.members.parse(input)
+      const members = s.members.parse(input)
       if (new Set([uid, ...members.map((m) => m.user)]).size !== members.length + 1)
         fail(422, 'INVALID_MEMBERS')
       // Internal existence check only, never return user documents.
@@ -980,14 +1067,6 @@ async function handle(req: PayloadRequest, action: string) {
         where: { id: { in: members.map((m) => m.user) } },
         limit: 50,
       })
-      if (
-        users.docs.some(
-          (u) =>
-            u.roleNames?.includes('Wanderwheel Follower') &&
-            members.some((m) => m.user === u.id && m.role !== 'viewer'),
-        )
-      )
-        fail(422, 'VIEWER_ONLY')
       if (users.docs.length !== members.length) fail(422, 'INVALID_MEMBERS')
       await conditional('trips', trip, expected(), { members }, { creator: uid })
     } else {
@@ -1005,7 +1084,7 @@ async function handle(req: PayloadRequest, action: string) {
           nextBody = s.details.parse(withoutRoute)
         }
       }
-      await conditional('trips', trip, expected(), { body: nextBody }, { creator: uid })
+      await conditional('trips', trip, expected(), { body: nextBody }, managerFilter)
       void maybeQueueTripEnrichment(
         req,
         trip,
@@ -1077,6 +1156,7 @@ async function handle(req: PayloadRequest, action: string) {
       ],
     }
     if (action === 'shareStart') {
+      if (!canManage) fail(403, 'EDITOR_REQUIRED')
       const body = s.share.parse(input)
       if (body.recipients.some((r) => r === uid || !people.includes(r)))
         fail(422, 'INVALID_RECIPIENT')
@@ -1281,6 +1361,8 @@ const routes: [Endpoint['method'], string, string][] = [
   ['patch', base, 'edit'],
   ['delete', base, 'tripDelete'],
   ['put', base + '/members', 'members'],
+  ['get', base + '/invites', 'inviteList'],
+  ['delete', base + '/invites/:key', 'inviteRevoke'],
   ['post', base + '/invite-link', 'inviteLink'],
   ['post', base + '/invite-email', 'inviteEmail'],
   ['post', '/trips/:trip/invite-redeem', 'inviteRedeem'],

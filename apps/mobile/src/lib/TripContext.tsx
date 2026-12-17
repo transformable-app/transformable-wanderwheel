@@ -1,12 +1,6 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
-import { AppState } from 'react-native'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import type { InviteRole, TripMember } from '@web/lib/wanderwheel/client'
+import { Alert, AppState } from 'react-native'
 import * as Linking from 'expo-linking'
 import { createApiClient } from './api'
 import { useSession } from '@/auth/AuthProvider'
@@ -206,8 +200,14 @@ type TripContextValue = {
   createTrip: (input: TripCreateInput) => Promise<void>
   updateTrip: (patch: TripPatchInput) => Promise<void>
   deleteTrip: () => Promise<void>
-  sendInvite: (email: string) => Promise<void>
-  createInviteLink: () => Promise<{ token: string; slug?: string | null; tripId: string }>
+  members: TripMember[]
+  accessClient: () => ReturnType<ReturnType<typeof createApiClient>['trip']>
+  acceptInvite: (url: string) => Promise<void>
+  canEdit: boolean
+  sendInvite: (email: string, role: InviteRole) => Promise<void>
+  createInviteLink: (
+    role: InviteRole,
+  ) => Promise<{ token: string; slug?: string | null; tripId: string }>
   clearCache: () => Promise<void>
   createStop: (body: StopCreateInput) => Promise<void>
   updateStop: (id: string, patch: StopPatchInput, revision: number) => Promise<void>
@@ -248,6 +248,12 @@ const TripContext = createContext<TripContextValue>({
   createTrip: async () => {},
   updateTrip: async () => {},
   deleteTrip: async () => {},
+  members: [],
+  canEdit: false,
+  accessClient: () => {
+    throw Error('No active trip')
+  },
+  acceptInvite: async () => {},
   sendInvite: async () => {},
   createInviteLink: async () => ({ token: '', tripId: '' }),
   clearCache: async () => {},
@@ -276,6 +282,8 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const [days, setDays] = useState<TripDay[]>(sampleDays)
   const [route, setRoute] = useState<[number, number][] | undefined>(undefined)
   const [revision, setRevision] = useState(1)
+  const [members, setMembers] = useState<TripMember[]>([])
+  const [pendingUrl, setPendingUrl] = useState('')
   const [myRole, setMyRole] = useState<'owner' | 'editor' | 'viewer' | null>(null)
   const [status, setStatus] = useState<TripStatus>('planned')
   const [plannedDistanceM, setPlannedDistanceM] = useState(0)
@@ -309,6 +317,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     demoTimelineRef.current = allTimeline
 
     setTripId(null)
+    setMembers([])
     setTrips([])
     setTitle(snap.trip.title)
     setOrigin(snap.trip.originPoint)
@@ -362,7 +371,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     if (!cacheScope) return
     let cancelled = false
     void cacheStorage.get<CachedTripPayload>(cacheKeys.trip(cacheScope)).then(async (entry) => {
-      if (cancelled || !entry?.value) return
+      if (cancelled || !entry?.value || tripIdRef.current) return
       const cached = entry.value
       setTripId(cached.tripId)
       setTitle(cached.title)
@@ -482,7 +491,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       // Flush any offline-queued updates first
       await flushPendingQueue(cacheScope, client).catch(() => {})
 
+      const targetId = tripIdRef.current
       const list = await client.trips(1)
+      let page = 1
+      while (list.hasNextPage) {
+        const more = await client.trips(++page)
+        list.docs.push(...more.docs)
+        list.hasNextPage = more.hasNextPage
+      }
+      if (targetId !== tripIdRef.current) return
       setTrips(
         list.docs.map((d) => ({
           id: d.id,
@@ -492,10 +509,17 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
           myRole: d.myRole,
         })),
       )
-      const targetId = tripIdRef.current
       const first =
         (targetId ? list.docs.find((d) => d.id === targetId) : undefined) ?? list.docs[0]
       if (!first) {
+        resetDemo()
+        setMyRole(null)
+        setIsDemo(false)
+        setTitle('No trips yet')
+        setTimeline([])
+        setRoute(undefined)
+        dayCacheRef.current.clear()
+        await cacheStorage.remove(cacheKeys.trip(cacheScope)).catch(() => {})
         setIsOffline(false)
         setIsFromCache(false)
         return
@@ -514,6 +538,9 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       const activeTimeline = (dayRes?.timeline ?? []) as TimelineItem[]
       const nextRoute = routeRes?.route?.coordinates
 
+      if (tripIdRef.current !== targetId) return
+      if (first.id !== targetId) dayCacheRef.current.clear()
+      setMembers(full.members)
       setTripId(first.id)
       setTitle(full.title)
       setOrigin(full.originPoint)
@@ -857,6 +884,8 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       if (isDemo) return
       tripIdRef.current = id
+      setMyRole(null)
+      setMembers([])
       setTripId(id)
       dayCacheRef.current.clear()
       await refresh()
@@ -912,31 +941,82 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     await refresh()
   }, [isDemo, tripId, revision, getClient, refresh])
 
+  const accessClient = useCallback(() => {
+    if (!tripId || myRole !== 'owner') throw Error('Only the owner can change trip access.')
+    return getClient().trip(tripId)
+  }, [tripId, myRole, getClient])
+
+  const acceptInvite = useCallback(
+    async (raw: string) => {
+      const url = new URL(raw.trim())
+      const trip = url.searchParams.get('trip'),
+        invite = url.searchParams.get('invite')
+      if (
+        !serverOrigin ||
+        !(
+          url.origin === new URL(serverOrigin).origin ||
+          (url.protocol === 'wanderwheel:' &&
+            url.hostname === 'invite' &&
+            (!url.searchParams.has('server') ||
+              url.searchParams.get('server') === new URL(serverOrigin).origin))
+        ) ||
+        !trip ||
+        !/^[a-f0-9]{24}$/.test(trip) ||
+        !invite
+      )
+        throw Error('Use an invite link from your selected Wanderwheel server.')
+      await getClient().redeemInvite(trip, invite)
+      tripIdRef.current = trip
+      setTripId(trip)
+      setMyRole(null)
+      setMembers([])
+      dayCacheRef.current.clear()
+      await refresh()
+    },
+    [serverOrigin, getClient, refresh],
+  )
+
   const sendInvite = useCallback(
-    async (email: string) => {
+    async (email: string, role: InviteRole) => {
       if (isDemo) throw new Error('Sign in to send invites.')
       if (!tripId) throw new Error('No active trip selected.')
-      await getClient().trip(tripId).sendInvite(email)
+      await getClient().trip(tripId).sendInvite(email, role)
     },
     [isDemo, tripId, getClient],
   )
 
-  const createInviteLink = useCallback(async () => {
-    if (isDemo) throw new Error('Sign in to create invite links.')
-    if (!tripId) throw new Error('No active trip selected.')
-    return getClient().trip(tripId).inviteLink()
-  }, [isDemo, tripId, getClient])
+  const createInviteLink = useCallback(
+    async (role: InviteRole) => {
+      if (isDemo) throw new Error('Sign in to create invite links.')
+      if (!tripId) throw new Error('No active trip selected.')
+      return getClient().trip(tripId).inviteLink(role)
+    },
+    [isDemo, tripId, getClient],
+  )
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
   useEffect(() => {
-    const sub = Linking.addEventListener('url', () => {
-      void refresh()
-    })
+    const receive = (url: string | null) => {
+      if (url && /[?&]invite=/.test(url)) setPendingUrl(url)
+    }
+    void Linking.getInitialURL().then(receive)
+    const sub = Linking.addEventListener('url', ({ url }) => receive(url))
     return () => sub.remove()
-  }, [refresh])
+  }, [])
+
+  useEffect(() => {
+    if (!pendingUrl || !session || !token || !serverOrigin || isDemoMode) return
+    setPendingUrl('')
+    void acceptInvite(pendingUrl).catch(() =>
+      Alert.alert(
+        'Could not join trip',
+        'Check your account and server, then retry the link in Profile.',
+      ),
+    )
+  }, [pendingUrl, session, token, serverOrigin, isDemoMode, acceptInvite])
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -978,6 +1058,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         createTrip,
         updateTrip,
         deleteTrip,
+        members,
+        accessClient,
+        acceptInvite,
+        canEdit: isDemo || myRole === 'owner' || myRole === 'editor',
         sendInvite,
         createInviteLink,
         clearCache,

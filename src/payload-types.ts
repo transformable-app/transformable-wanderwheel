@@ -260,6 +260,15 @@ export interface Trip {
     | null;
   requestKey: string;
   digest: string;
+  inviteState?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   planChat?:
     | {
         [k: string]: unknown;
@@ -6418,6 +6427,7 @@ export interface TripsSelect<T extends boolean = true> {
   body?: T;
   requestKey?: T;
   digest?: T;
+  inviteState?: T;
   planChat?: T;
   slug?: T;
   members?:

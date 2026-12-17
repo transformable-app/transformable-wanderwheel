@@ -327,7 +327,7 @@ describe('Wanderwheel directions endpoints', () => {
           days: [
             {
               id: 'day-1',
-              date: '2026-06-15',
+              date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
               city: 'Chicago',
               region: 'IL',
               timeZone: 'America/Chicago',
