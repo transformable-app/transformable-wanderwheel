@@ -8,6 +8,10 @@ Agents may add or refine rules in this file when they discover durable project c
 Keep additions concise, project-specific, and grounded in observed code or user direction.
 Always mention any edits made to AGENTS.md in the final response.
 
+## Planning and delegation
+
+Plan the work first. To keep costs down, delegate routine implementation tasks such as creating and editing files to Luna 6 subagents. Give each subagent a clear scope and acceptance criteria. The lead model reviews the changes and verifies the result before handoff.
+
 ## Core Principles
 
 1. **TypeScript-First**: Always use TypeScript with proper types from Payload
