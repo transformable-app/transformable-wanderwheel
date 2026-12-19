@@ -1213,6 +1213,8 @@ For deeper exploration of specific topics, refer to the context files located in
 
 ## Resources
 
+- For the Wanderwheel iOS TestFlight release procedure, see [`docs/testflight.md`](docs/testflight.md). Confirm live App Store Connect build availability and signing settings before each release; `app.json` is not authoritative for the uploaded build number.
+
 - Docs: https://payloadcms.com/docs
 - LLM Context: https://payloadcms.com/llms-full.txt
 - GitHub: https://github.com/payloadcms/payload
