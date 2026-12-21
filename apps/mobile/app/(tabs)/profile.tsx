@@ -1,5 +1,7 @@
 import React, { useState } from 'react'
 import {
+  Alert,
+  Linking,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -43,6 +45,14 @@ export default function ProfileScreen() {
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [tripModal, setTripModal] = useState<TripManagementModalKind | null>(null)
+
+  async function handleOpenWebsite() {
+    try {
+      await Linking.openURL('https://wanderwheel.formable.app')
+    } catch {
+      Alert.alert('Could not open website', 'Please try again or visit https://wanderwheel.formable.app in your browser.')
+    }
+  }
 
   const enabledCapabilities = Object.entries(session?.capabilities ?? config?.capabilities ?? {})
     .filter(([, enabled]) => enabled)
@@ -501,6 +511,19 @@ export default function ProfileScreen() {
         <Text style={[styles.versionText, { color: colors.dim, fontFamily: fonts.body }]}>
           Wanderwheel · {version}
         </Text>
+        <TouchableOpacity
+          accessibilityRole="link"
+          accessibilityHint="Opens the Wanderwheel website in your browser"
+          onPress={() => void handleOpenWebsite()}
+          style={[
+            styles.secondaryBtn,
+            { backgroundColor: colors.surface, borderColor: colors.rule },
+          ]}
+        >
+          <Text style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+            wanderwheel.formable.app
+          </Text>
+        </TouchableOpacity>
       </ScrollView>
       <TripManagementModals modal={tripModal} onClose={() => setTripModal(null)} />
     </SafeAreaView>
