@@ -14,7 +14,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native'
+import { router } from 'expo-router'
 import { MapPin, Search, Share2, Trash2, X } from 'lucide-react-native'
+import { MobileError } from '@web/lib/wanderwheel/client'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
 import {
@@ -75,6 +77,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [needsUpgrade, setNeedsUpgrade] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
 
   // New trip state
@@ -142,6 +145,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
   useEffect(() => {
     if (!modal) return
     setError(null)
+    setNeedsUpgrade(false)
     setFeedback(null)
     if (modal === 'new-trip') {
       const start = todayIso()
@@ -240,6 +244,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
 
     setBusy(true)
     setError(null)
+    setNeedsUpgrade(false)
     try {
       await createTrip({
         title: tripTitle,
@@ -251,7 +256,17 @@ export function TripManagementModals({ modal, onClose }: Props) {
       })
       onClose()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not create trip.')
+      if (
+        cause instanceof MobileError &&
+        (cause.status === 402 || cause.code === 'SUBSCRIPTION_REQUIRED')
+      ) {
+        setError(
+          'Your free account includes one trip. Upgrade to Wanderwheel Pro for unlimited trips.',
+        )
+        setNeedsUpgrade(true)
+      } else {
+        setError(cause instanceof Error ? cause.message : 'Could not create trip.')
+      }
     } finally {
       setBusy(false)
     }
@@ -817,6 +832,20 @@ export function TripManagementModals({ modal, onClose }: Props) {
               <Text style={[styles.errorText, { color: colors.rust, fontFamily: fonts.body }]}>
                 {error}
               </Text>
+            ) : null}
+            {needsUpgrade ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.primaryBtn, { backgroundColor: colors.rust }]}
+                onPress={() => {
+                  onClose()
+                  router.push('/paywall')
+                }}
+              >
+                <Text style={[styles.primaryBtnText, { color: colors.paper, fontFamily: fonts.body }]}>
+                  Upgrade to Pro
+                </Text>
+              </TouchableOpacity>
             ) : null}
             {feedback ? (
               <Text style={[styles.errorText, { color: colors.ink, fontFamily: fonts.body }]}>

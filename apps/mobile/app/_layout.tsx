@@ -6,6 +6,7 @@ import { ServerProvider } from '@/config/ServerProvider'
 import { AuthProvider } from '@/auth/AuthProvider'
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider'
 import { TripProvider } from '@/lib/TripContext'
+import { BillingProvider } from '@/lib/BillingProvider'
 import { CarPlaySync } from '@/lib/CarPlaySync'
 
 function RootShell() {
@@ -22,6 +23,7 @@ function RootShell() {
         <Stack.Screen name="index" />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
       </Stack>
     </>
   )
@@ -34,8 +36,10 @@ export default function RootLayout() {
         <ThemeProvider>
           <AuthProvider>
             <TripProvider>
-              <CarPlaySync />
-              <RootShell />
+              <BillingProvider>
+                <CarPlaySync />
+                <RootShell />
+              </BillingProvider>
             </TripProvider>
           </AuthProvider>
         </ThemeProvider>

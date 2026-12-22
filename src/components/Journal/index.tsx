@@ -234,6 +234,7 @@ export default function Journal({
   const [inviteStatus, setInviteStatus] = useState('')
   const [trips, list] = useState<{ id: string; title: string; slug?: string | null }[]>([])
   const invite = useRef('')
+  const pendingUpgrade = useRef<'monthly' | 'annual' | 'lifetime' | 'pro' | null>(null)
   const [appInvite, setAppInvite] = useState('')
   const redemption = useRef<{ token: string; request: Promise<unknown> } | null>(null)
   const creation = useRef<{ fingerprint: string; clientId: string } | null>(null)
@@ -409,6 +410,21 @@ export default function Journal({
       })
     return () => controller.abort()
   }, [panel, originPlace, destPlace, waypoints])
+  const checkoutRedirectPath = useCallback(() => {
+    const upgrade = pendingUpgrade.current
+    if (upgrade === 'monthly' || upgrade === 'annual' || upgrade === 'lifetime') {
+      return `/api/wanderwheel/checkout?plan=${upgrade}`
+    }
+    if (upgrade === 'pro') return '/api/wanderwheel/checkout'
+    return null
+  }, [])
+  const maybeRedirectCheckout = useCallback(() => {
+    const path = checkoutRedirectPath()
+    if (!path) return false
+    pendingUpgrade.current = null
+    window.location.assign(path)
+    return true
+  }, [checkoutRedirectPath])
   const run = useCallback(async (fn: () => Promise<void>) => {
     setBusy(true)
     report('')
@@ -417,9 +433,11 @@ export default function Journal({
     } catch (e) {
       report(
         e instanceof MobileError
-          ? e.status === 412
-            ? 'This entry changed. Refresh before trying again.'
-            : e.code.replaceAll('_', ' ')
+          ? e.status === 402 || e.code === 'SUBSCRIPTION_REQUIRED'
+            ? 'Your free account includes one trip. Upgrade on /pricing to plan unlimited trips.'
+            : e.status === 412
+              ? 'This entry changed. Refresh before trying again.'
+              : e.code.replaceAll('_', ' ')
           : e instanceof Error
             ? e.message
             : 'Please retry.',
@@ -457,6 +475,7 @@ export default function Journal({
       setFollowerId(followerId)
       list(docs)
       sign(true)
+      if (maybeRedirectCheckout()) return
       let key =
         id || invitedTripId || (tripSlug ? docs.find((t) => t.slug === tripSlug)?.id : docs[0]?.id)
       // Older list responses may omit slugs even when the trip detail has one.
@@ -504,8 +523,12 @@ export default function Journal({
       setTrip(t)
       open('')
     },
-    [open, tripSlug],
+    [open, tripSlug, maybeRedirectCheckout],
   )
+  const pricingLink =
+    error.includes('/pricing') || error.includes('Upgrade') ? (
+      <a href="/pricing">View pricing</a>
+    ) : null
   useEffect(() => {
     try {
       const stored = localStorage.getItem(demoStorageKey)
@@ -514,6 +537,31 @@ export default function Journal({
       /* Storage may be disabled. */
     }
     const query = new URLSearchParams(location.search)
+    let cleanedQuery = false
+    const upgradeParam = query.get('upgrade')
+    if (
+      upgradeParam === 'monthly' ||
+      upgradeParam === 'annual' ||
+      upgradeParam === 'lifetime' ||
+      upgradeParam === 'pro'
+    ) {
+      pendingUpgrade.current = upgradeParam
+      query.delete('upgrade')
+      cleanedQuery = true
+    }
+    const signupFree = query.get('signup') === 'free'
+    if (signupFree) {
+      query.delete('signup')
+      cleanedQuery = true
+    }
+    if (cleanedQuery) {
+      const suffix = query.toString()
+      history.replaceState(
+        null,
+        '',
+        location.pathname + (suffix ? '?' + suffix : '') + location.hash,
+      )
+    }
     const tripId = query.get('trip'),
       token = query.get('invite')
     if (tripId && token)
@@ -529,6 +577,8 @@ export default function Journal({
       .then((r) => r.json())
       .then((d) => {
         if (d.user) return run(() => load())
+        if (signupFree) open('Free account')
+        else if (pendingUpgrade.current) open('Sign in')
       })
       .catch(() => {})
       .finally(() => setCheckingTrip(false))
@@ -1054,7 +1104,7 @@ export default function Journal({
       <main className="journal">
         {error && !panel && (
           <p role="alert">
-            {error}{' '}
+            {error} {pricingLink}{' '}
             {error.includes('Refresh before') && (
               <Button onClick={() => void run(() => load(trip.id))}>Refresh trip</Button>
             )}
@@ -1396,7 +1446,7 @@ export default function Journal({
           </DialogDescription>
           {error && (
             <p role="alert">
-              {error}{' '}
+              {error} {pricingLink}{' '}
               {error.includes('Refresh before') && (
                 <Button onClick={() => void run(() => load(trip.id))}>Refresh trip</Button>
               )}
@@ -1577,7 +1627,16 @@ export default function Journal({
           )}
           {panel === 'My trips' && (
             <>
-              {followerId && <Button variant="outline" disabled={busy} onClick={() => void run(() => load())}>Refresh shared trips</Button>}
+              {followerId && (
+                <>
+                  <Button variant="outline" disabled={busy} onClick={() => void run(() => load())}>
+                    Refresh shared trips
+                  </Button>
+                  <Button variant="outline" asChild>
+                    <a href="/pricing">View Pro plans</a>
+                  </Button>
+                </>
+              )}
               {trips.map((t) =>
                 t.slug ? (
                   <Button key={t.id} variant="outline" asChild>

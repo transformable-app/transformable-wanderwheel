@@ -276,6 +276,39 @@ export default function ProfileScreen() {
         )}
 
         <Text style={[styles.sectionLabel, { color: colors.rust, fontFamily: fonts.body }]}>
+          PLAN
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.rule },
+          ]}
+        >
+          <Text style={[styles.bodyText, { color: colors.ink, fontFamily: fonts.body }]}>
+            {session?.entitlements?.tier === 'lifetime'
+              ? 'Wanderwheel Lifetime'
+              : session?.isPro
+                ? 'Wanderwheel Pro'
+                : session
+                  ? 'Free · 1 owned trip included'
+                  : 'Demo mode'}
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => router.push('/paywall')}
+            style={[styles.secondaryBtn, { backgroundColor: colors.paper, borderColor: colors.rule }]}
+          >
+            <Text style={[styles.secondaryBtnText, { color: colors.rust, fontFamily: fonts.body }]}>
+              {session?.entitlements?.tier === 'lifetime' || session?.isPro
+                ? 'Manage plan'
+                : session
+                  ? 'Upgrade to Pro'
+                  : 'View plans'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <Text style={[styles.sectionLabel, { color: colors.rust, fontFamily: fonts.body }]}>
           APPEARANCE
         </Text>
         <View style={styles.themeRow}>

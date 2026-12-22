@@ -3,6 +3,8 @@ import type { infer as Infer } from 'zod'
 import type * as S from './schema'
 import type { PlanVersion } from './planChat'
 import type { DemoSnapshot } from './demoTrip'
+import type { UserEntitlements } from './pricing'
+import type { WanderwheelBillingProducts } from './revenuecat'
 export type InviteRole = 'viewer' | 'editor'
 export type PendingInvite = { id: string; role: InviteRole; email?: string; expiresAt: string }
 export type TripMember = {
@@ -58,6 +60,11 @@ export type MobileSession = {
   name?: string | null
   roleNames: string[]
   capabilities: Record<string, boolean>
+  revenuecatId?: string
+  billingProducts?: WanderwheelBillingProducts
+  entitlements?: UserEntitlements
+  isPro?: boolean
+  freeLimits?: { trips: number }
 }
 export function wanderwheel(
   origin: string,

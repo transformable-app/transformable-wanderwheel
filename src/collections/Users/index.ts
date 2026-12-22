@@ -207,6 +207,44 @@ export const Users: CollectionConfig = {
       },
     },
     {
+      name: 'revenuecatId',
+      type: 'text',
+      index: true,
+      access: {
+        create: ({ req }) => Boolean(adminOnly({ req })),
+        read: ({ req, doc }) =>
+          Boolean(adminOnly({ req }) || (req.user && req.user.id === doc?.id)),
+        update: ({ req }) => Boolean(adminOnly({ req })),
+      },
+    },
+    {
+      name: 'entitlements',
+      type: 'group',
+      access: {
+        create: ({ req }) => Boolean(adminOnly({ req })),
+        read: ({ req, doc }) =>
+          Boolean(adminOnly({ req }) || (req.user && req.user.id === doc?.id)),
+        update: ({ req }) => Boolean(adminOnly({ req })),
+      },
+      fields: [
+        {
+          name: 'tier',
+          type: 'select',
+          defaultValue: 'free',
+          options: ['free', 'pro', 'lifetime'],
+        },
+        {
+          name: 'expiresAt',
+          type: 'date',
+        },
+        {
+          name: 'source',
+          type: 'select',
+          options: ['revenuecat', 'stripe', 'manual'],
+        },
+      ],
+    },
+    {
       name: 'profileImage',
       type: 'upload',
       relationTo: 'media',

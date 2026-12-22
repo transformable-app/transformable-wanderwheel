@@ -7,7 +7,11 @@ const payload = vi.hoisted(() => ({
   secret: 'test-secret',
   sendEmail: vi.fn(),
   create: vi.fn(),
-  find: vi.fn(async () => ({ docs: [{ id: 'customer-role' }] })),
+  find: vi.fn(
+    async (_args?: { collection?: string; where?: { name?: { equals?: string } } }) => ({
+      docs: [{ id: 'customer-role' }],
+    }),
+  ),
   count: vi.fn(async ({ where }) => ({ totalDocs: where ? 0 : 1 })),
 }))
 vi.mock('@payload-config', () => ({ default: {} }))
@@ -74,7 +78,12 @@ it('uses the paid mailbox and only the Customer role, ignoring client overrides'
     expect((await POST(setup())).status).toBe(200)
     expect(payload.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { email: 'guest@example.com', password: 'test-password', roles: ['customer-role'] },
+        data: {
+          email: 'guest@example.com',
+          password: 'test-password',
+          roles: ['customer-role'],
+          entitlements: { tier: 'pro', source: 'stripe' },
+        },
       }),
     )
     payload.count.mockResolvedValueOnce({ totalDocs: 1 }).mockResolvedValueOnce({ totalDocs: 1 })
@@ -84,5 +93,53 @@ it('uses the paid mailbox and only the Customer role, ignoring client overrides'
     expect(payload.create).toHaveBeenCalledTimes(1)
   } finally {
     vi.unstubAllEnvs()
+  }
+})
+
+it('registers free followers with Customer and Wanderwheel Follower roles', async () => {
+  vi.stubEnv('SMTP_HOST', 'example.com')
+  vi.stubEnv('SMTP_FROM_ADDRESS', 'test@example.com')
+  vi.stubEnv('SERVER_URL', 'https://example.com')
+  vi.stubEnv('PAYLOAD_SECRET', 'test-secret')
+  try {
+    payload.find.mockImplementation(async (args) => {
+      if (args?.collection === 'roles' && args.where?.name?.equals === 'Customer') {
+        return { docs: [{ id: 'customer-role' }] }
+      }
+      if (args?.collection === 'roles' && args.where?.name?.equals === 'Wanderwheel Follower') {
+        return { docs: [{ id: 'follower-role' }] }
+      }
+      return { docs: [] }
+    })
+    payload.count.mockImplementation(async (args?: { where?: { email?: { equals: string } } }) => {
+      if (args?.where?.email) return { totalDocs: 0 }
+      return { totalDocs: 1 }
+    })
+    payload.create.mockClear()
+
+    const res = await POST(
+      new Request('https://example.com', {
+        method: 'POST',
+        body: JSON.stringify({
+          plan: 'follower',
+          email: 'follower@example.com',
+          password: 'test-password-long',
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(payload.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          email: 'follower@example.com',
+          password: 'test-password-long',
+          roles: ['customer-role', 'follower-role'],
+          entitlements: { tier: 'free', source: 'manual' },
+        },
+      }),
+    )
+  } finally {
+    vi.unstubAllEnvs()
+    payload.find.mockImplementation(async () => ({ docs: [{ id: 'customer-role' }] }))
   }
 })

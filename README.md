@@ -78,10 +78,17 @@ Location sharing requires `WANDERWHEEL_SHARING=true`. Keep it disabled until con
 | `WANDERWHEEL_EVENTS_AUTO_PUBLISH=false` | Keeps sourced events in draft for review. |
 | `SMTP_*` | Account and password-reset email. |
 | `WANDERWHEEL_STRIPE_PAYMENT_LINK`, `WANDERWHEEL_STRIPE_PAYMENT_LINK_ID`, `STRIPE_WEBHOOKS_SIGNING_SECRET` | Paid account checkout through Stripe Payment Links. Requires SMTP, `SERVER_URL`, and an existing admin. |
+| `REVENUECAT_PURCHASE_LINK`, optional per-plan purchase links | RevenueCat hosted web checkout (`GET /api/wanderwheel/checkout`). |
+| `REVENUECAT_WEBHOOK_SECRET`, `REVENUECAT_SECRET_API_KEY`, `REVENUECAT_ENVIRONMENT` | RevenueCat webhook verification and live subscriber reconciliation. |
+| Optional `REVENUECAT_IOS_*` / `REVENUECAT_ANDROID_*` product IDs | Native store product IDs when they differ from the web product IDs. |
 
 Weather uses Open-Meteo. Daily briefings fall back to deterministic copy when Gemini is unavailable. Trip enrichment jobs pre-warm routes and nearby discovery data.
 
 For paid account checkout, send Stripe's `checkout.session.completed` and `checkout.session.async_payment_succeeded` events to `/api/wanderwheel/account/webhook`.
+
+- `GET /api/wanderwheel/checkout` — Authenticated RevenueCat hosted web checkout redirect (`?plan=monthly|annual|lifetime`).
+- `POST /api/wanderwheel/revenuecat/webhook` — Verifies RevenueCat subscriber state and mirrors entitlements onto `users.entitlements` (`free` | `pro` | `lifetime`).
+- See [docs/revenuecat-payload-mobile.md](docs/revenuecat-payload-mobile.md) for RevenueCat web and mobile setup, environment variables, and verification steps.
 
 Payload's job runner uses `PAYLOAD_JOBS_AUTORUN` and `PAYLOAD_JOBS_AUTORUN_CRON`. Enable autorun on only one production replica.
 

@@ -38,6 +38,12 @@ import { runEventsIngestion } from '@/jobs/ingestWanderwheelEvents'
 import * as s from '@/lib/wanderwheel/schema'
 import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { getConfiguredPublicSiteURL } from '@/utilities/getURL'
+import {
+  FREE_MAX_TRIPS,
+  isWanderwheelPaidUser,
+  type UserEntitlements,
+} from '@/lib/wanderwheel/pricing'
+import { allowedWanderwheelProductsByPlan } from '@/lib/wanderwheel/revenuecat'
 
 class Problem extends Error {
   constructor(
@@ -142,20 +148,47 @@ async function handle(req: PayloadRequest, action: string) {
     return json(snapshot)
   }
   if (!user || user.collection !== 'users') fail(401, 'SIGN_IN_REQUIRED')
-  if (action === 'me')
+  if (action === 'me') {
+    const userDoc = await payload.findByID({
+      collection: 'users',
+      id: user.id,
+      depth: 0,
+      overrideAccess: true,
+    })
+    const roleNames = Array.isArray(userDoc.roleNames) ? userDoc.roleNames : []
+    const stored = (userDoc as { entitlements?: UserEntitlements | null }).entitlements
+    const entitlements: UserEntitlements = stored
+      ? {
+          tier: stored.tier ?? 'free',
+          expiresAt: stored.expiresAt ?? null,
+          source: stored.source ?? null,
+        }
+      : {}
+    const isPro = isWanderwheelPaidUser({ roleNames, entitlements })
     return json({
       id: user.id,
       email: user.email,
-      name: (user as { name?: string | null }).name ?? null,
-      roleNames: Array.isArray(user.roleNames) ? user.roleNames : [],
+      name: userDoc.name ?? null,
+      roleNames,
       capabilities: await capabilitiesSnapshot(payload),
+      revenuecatId:
+        (userDoc as { revenuecatId?: string | null }).revenuecatId?.trim() || String(user.id),
+      billingProducts: allowedWanderwheelProductsByPlan(),
+      entitlements,
+      isPro,
+      freeLimits: { trips: FREE_MAX_TRIPS },
     })
+  }
   if (action === 'jellyfinNowPlaying') {
     const nowPlaying = await fetchJellyfinNowPlaying(payload, req.signal)
     return json({ nowPlaying })
   }
   const uid = user.id
   const follower = user.roleNames?.includes('Wanderwheel Follower')
+  const paidUser = isWanderwheelPaidUser({
+    roleNames: Array.isArray(user.roleNames) ? user.roleNames : [],
+    entitlements: (user as { entitlements?: UserEntitlements }).entitlements,
+  })
   req.context.wanderwheel = true
   const opts = { req, user, overrideAccess: false, depth: 0 } as const
   const p = req.routeParams ?? {}
@@ -382,7 +415,7 @@ async function handle(req: PayloadRequest, action: string) {
       sort: '-updatedAt',
     })
     return json({
-      ...(follower ? { followerId: uid } : {}),
+      ...(follower && !paidUser ? { followerId: uid } : {}),
       docs: await Promise.all(result.docs.map(summary)),
       page,
       limit,
@@ -426,7 +459,7 @@ async function handle(req: PayloadRequest, action: string) {
     const { clientId, autoPlan, ...raw } = s.tripCreate.parse(input)
     const body = s.details.parse(raw),
       key = request(clientId, autoPlan ? { ...body, autoPlan } : body)
-    if (follower) {
+    if (!paidUser) {
       const prior = await payload.find({
         ...opts,
         collection: 'trips',
@@ -439,7 +472,7 @@ async function handle(req: PayloadRequest, action: string) {
         where: { creator: { equals: uid } },
         overrideAccess: true,
       })
-      if (owned.totalDocs > 0 && !prior.docs[0]) fail(402, 'SUBSCRIPTION_REQUIRED')
+      if (owned.totalDocs >= FREE_MAX_TRIPS && !prior.docs[0]) fail(402, 'SUBSCRIPTION_REQUIRED')
     }
     const createdTrip = await once('trips', key, async () => {
       let finalBody = autoPlan ? await planRouteDetails(body, req.signal) : body

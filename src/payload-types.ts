@@ -315,6 +315,12 @@ export interface User {
       }[]
     | null;
   roleNames?: string[] | null;
+  revenuecatId?: string | null;
+  entitlements?: {
+    tier?: ('free' | 'pro' | 'lifetime') | null;
+    expiresAt?: string | null;
+    source?: ('revenuecat' | 'stripe' | 'manual') | null;
+  };
   /**
    * Upload a profile image for this user.
    */
@@ -8785,6 +8791,14 @@ export interface UsersSelect<T extends boolean = true> {
         id?: T;
       };
   roleNames?: T;
+  revenuecatId?: T;
+  entitlements?:
+    | T
+    | {
+        tier?: T;
+        expiresAt?: T;
+        source?: T;
+      };
   profileImage?: T;
   profileContent?: T;
   socialLinks?:

@@ -67,7 +67,15 @@ export async function POST(request: Request) {
     collection: 'users',
     context: { wanderwheelSignup: true },
     overrideAccess: true,
-    data: { email, password: body.data.password, roles: roleIDs },
+    data: {
+      email,
+      password: body.data.password,
+      roles: roleIDs,
+      entitlements: {
+        tier: free ? 'free' : 'pro',
+        source: free ? 'manual' : 'stripe',
+      },
+    },
   })
   return Response.json({ email })
 }
