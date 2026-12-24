@@ -1,7 +1,17 @@
 import config from '@payload-config'
-import { getPayload } from 'payload'
+import {
+  commitTransaction,
+  createLocalReq,
+  getPayload,
+  initTransaction,
+  killTransaction,
+} from 'payload'
 import { z } from 'zod'
 import { checkoutConfig, inviteEmail } from '@/lib/wanderwheel/accountCheckout'
+import {
+  canSelfDeleteWanderwheelAccount,
+  deleteWanderwheelAccountData,
+} from '@/lib/wanderwheel/deleteAccount'
 
 export async function GET() {
   const settings = checkoutConfig()
@@ -12,6 +22,13 @@ export async function GET() {
   return Response.json({ url: settings.link }, { headers: { 'Cache-Control': 'no-store' } })
 }
 
+export async function OPTIONS() {
+  return new Response(null, {
+    status: 204,
+    headers: { Allow: 'GET, POST, DELETE, OPTIONS' },
+  })
+}
+
 export async function POST(request: Request) {
   const password = z.string().min(12).max(128)
   const body = z
@@ -20,6 +37,7 @@ export async function POST(request: Request) {
         plan: z.literal('follower'),
         email: z.string().trim().email().max(254).toLowerCase(),
         password,
+        name: z.string().trim().max(100).optional(),
       }),
       z.object({ invite: z.string().max(2048), password }),
     ])
@@ -70,6 +88,7 @@ export async function POST(request: Request) {
     data: {
       email,
       password: body.data.password,
+      name: free && 'name' in body.data ? body.data.name : undefined,
       roles: roleIDs,
       entitlements: {
         tier: free ? 'free' : 'pro',
@@ -78,4 +97,53 @@ export async function POST(request: Request) {
     },
   })
   return Response.json({ email })
+}
+
+export async function DELETE(request: Request) {
+  const payload = await getPayload({ config })
+  const { user } = await payload.auth({ headers: request.headers })
+  if (!user || user.collection !== 'users')
+    return Response.json({ error: 'Please sign in again.' }, { status: 401 })
+
+  const body = z
+    .strictObject({ password: z.string().min(1).max(1024) })
+    .safeParse(await request.json().catch(() => null))
+  if (!body.success)
+    return Response.json({ error: 'Enter your current password.' }, { status: 400 })
+
+  const login = await payload
+    .login({
+      collection: 'users',
+      data: { email: user.email, password: body.data.password },
+      overrideAccess: false,
+      depth: 0,
+    })
+    .catch(() => null)
+  if (login?.user?.id !== user.id)
+    return Response.json(
+      { error: 'Unable to verify your password. Please try again.' },
+      { status: 403 },
+    )
+  if (!canSelfDeleteWanderwheelAccount(login.user))
+    return Response.json(
+      { error: 'Contact your server administrator to remove a staff account.' },
+      { status: 403 },
+    )
+
+  const req = await createLocalReq({ user, context: { deletingWanderwheelAccount: true } }, payload)
+  const transaction = await initTransaction(req)
+  if (!transaction)
+    return Response.json(
+      { error: 'Account deletion is temporarily unavailable. Please try again.' },
+      { status: 503 },
+    )
+
+  try {
+    await deleteWanderwheelAccountData(payload, user.id, req)
+    await commitTransaction(req)
+    return Response.json({ ok: true })
+  } catch {
+    await killTransaction(req)
+    return Response.json({ error: 'Account deletion failed. Please try again.' }, { status: 500 })
+  }
 }

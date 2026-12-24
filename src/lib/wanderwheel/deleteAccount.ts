@@ -1,0 +1,129 @@
+import type { Payload, PayloadRequest, Where } from 'payload'
+import { randomUUID } from 'node:crypto'
+
+const relationId = (value: unknown): string | null => {
+  if (typeof value === 'string') return value
+  if (value && typeof value === 'object' && 'id' in value) {
+    const id = (value as { id?: unknown }).id
+    if (typeof id === 'string') return id
+  }
+  return null
+}
+
+const SELF_DELETE_ROLES = new Set(['Customer', 'Wanderwheel Follower'])
+
+export function canSelfDeleteWanderwheelAccount(user: { roleNames?: string[] | null }): boolean {
+  const names = user.roleNames ?? []
+  if (!names.includes('Customer')) return false
+  return names.every((name) => SELF_DELETE_ROLES.has(name))
+}
+
+async function assertBulkDelete(
+  payload: Payload,
+  collection: 'stops' | 'rides' | 'trip-shares' | 'trips',
+  where: Where,
+  req: PayloadRequest,
+) {
+  const result = await payload.delete({
+    collection,
+    where,
+    req,
+    depth: 0,
+    overrideAccess: true,
+  })
+  if (result.errors.length) throw new Error('Incomplete account cleanup')
+}
+
+export async function deleteWanderwheelAccountData(
+  payload: Payload,
+  userId: string,
+  req: PayloadRequest,
+) {
+  const context = { deletingWanderwheelAccount: true }
+  const email = req.user?.collection === 'users' ? req.user.email.trim().toLowerCase() : undefined
+
+  const memberTrips = await payload.find({
+    collection: 'trips',
+    where: {
+      and: [
+        { creator: { not_equals: userId } },
+        {
+          or: [
+            { 'members.user': { equals: userId } },
+            ...(email ? [{ 'inviteState.pending.email': { equals: email } }] : []),
+          ],
+        },
+      ],
+    },
+    pagination: false,
+    depth: 0,
+    showHiddenFields: true,
+    overrideAccess: true,
+    req,
+  })
+  for (const trip of memberTrips.docs) {
+    const members = (trip.members ?? []).filter((row) => relationId(row.user) !== userId)
+    const state = trip.inviteState as
+      | {
+          version?: string
+          pending?: Array<{ email?: string | null; [key: string]: unknown }>
+        }
+      | null
+      | undefined
+    const pending = Array.isArray(state?.pending)
+      ? state.pending.filter((invite) => !email || invite.email?.trim().toLowerCase() !== email)
+      : undefined
+    const inviteState =
+      pending && pending.length !== state?.pending?.length
+        ? { ...state, version: randomUUID(), pending }
+        : undefined
+    await payload.update({
+      collection: 'trips',
+      id: trip.id,
+      data: { members, ...(inviteState ? { inviteState } : {}) },
+      overrideAccess: true,
+      req,
+      context,
+    })
+  }
+
+  const recipientShares = await payload.find({
+    collection: 'trip-shares',
+    where: {
+      and: [{ creator: { not_equals: userId } }, { recipients: { in: [userId] } }],
+    },
+    pagination: false,
+    depth: 0,
+    overrideAccess: true,
+    req,
+  })
+  for (const share of recipientShares.docs) {
+    const recipients = (share.recipients ?? [])
+      .map(relationId)
+      .filter((id): id is string => Boolean(id && id !== userId))
+    if (recipients.length === 0) {
+      await payload.delete({
+        collection: 'trip-shares',
+        id: share.id,
+        req,
+        overrideAccess: true,
+      })
+    } else {
+      await payload.update({
+        collection: 'trip-shares',
+        id: share.id,
+        data: { recipients, revision: share.revision + 1 },
+        overrideAccess: true,
+        req,
+      })
+    }
+  }
+
+  for (const collection of ['trip-shares', 'rides', 'stops'] as const) {
+    await assertBulkDelete(payload, collection, { creator: { equals: userId } }, req)
+  }
+
+  await assertBulkDelete(payload, 'trips', { creator: { equals: userId } }, req)
+
+  await payload.delete({ collection: 'users', id: userId, req, overrideAccess: true })
+}

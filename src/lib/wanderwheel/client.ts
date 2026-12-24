@@ -97,6 +97,19 @@ export function wanderwheel(
     }
     return data
   }
+  function parseRootError(data: unknown): string {
+    if (!data || typeof data !== 'object') return 'REQUEST_FAILED'
+    const record = data as {
+      errors?: Array<{ message?: string }>
+      error?: string | { code?: string }
+      message?: string
+    }
+    if (record.errors?.[0]?.message) return String(record.errors[0].message)
+    if (typeof record.error === 'string') return record.error
+    if (record.error?.code) return String(record.error.code)
+    if (record.message) return String(record.message)
+    return 'REQUEST_FAILED'
+  }
   async function rootRequest<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     const res = await fetch(normalizedOrigin + path, {
       method: 'POST',
@@ -106,11 +119,26 @@ export function wanderwheel(
       body: JSON.stringify(body),
     })
     const data = await res.json().catch(() => null)
-    if (!res.ok) {
-      const code =
-        data?.errors?.[0]?.message ?? data?.error?.code ?? data?.message ?? 'REQUEST_FAILED'
-      throw new MobileError(res.status, String(code))
-    }
+    if (!res.ok) throw new MobileError(res.status, parseRootError(data))
+    return data as T
+  }
+  async function rootDeleteRequest<T>(
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const res = await fetch(normalizedOrigin + path, {
+      method: 'DELETE',
+      signal,
+      credentials: token ? 'omit' : 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'JWT ' + (await token()) } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new MobileError(res.status, parseRootError(data))
     return data as T
   }
   async function uploadMedia(file: Blob, filename = 'journal-upload') {
@@ -130,7 +158,8 @@ export function wanderwheel(
   return {
     uploadMedia,
     config: () => request<{ apiVersion: string; capabilities: Record<string, boolean> }>('/config'),
-    demo: (signal?: AbortSignal) => request<DemoSnapshot | null>('/demo', 'GET', undefined, undefined, signal),
+    demo: (signal?: AbortSignal) =>
+      request<DemoSnapshot | null>('/demo', 'GET', undefined, undefined, signal),
     me: () => request<MobileSession>('/me'),
     jellyfinNowPlaying: (signal?: AbortSignal) =>
       request<{
@@ -145,12 +174,24 @@ export function wanderwheel(
           source: 'jellyfin'
         } | null
       }>('/jellyfin/now-playing', 'GET', undefined, undefined, signal),
-    registerFree: (email: string, password: string) =>
-      rootRequest<{ email: string }>('/api/wanderwheel/account', {
-        plan: 'follower',
-        email,
-        password,
-      }),
+    registerFree: (
+      email: string,
+      password: string,
+      options?: { name?: string; signal?: AbortSignal },
+    ) => {
+      const trimmedEmail = email.trim().toLowerCase()
+      const body: {
+        plan: 'follower'
+        email: string
+        password: string
+        name?: string
+      } = { plan: 'follower', email: trimmedEmail, password }
+      const name = options?.name?.trim()
+      if (name) body.name = name
+      return rootRequest<{ email: string }>('/api/wanderwheel/account', body, options?.signal)
+    },
+    deleteAccount: (password: string, signal?: AbortSignal) =>
+      rootDeleteRequest<{ ok: true }>('/api/wanderwheel/account', { password }, signal),
     login: (email: string, password: string, signal?: AbortSignal) =>
       rootRequest<{ token: string; user: { id: string; email: string; name?: string | null } }>(
         '/api/users/login',

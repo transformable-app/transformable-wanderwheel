@@ -7,11 +7,9 @@ const payload = vi.hoisted(() => ({
   secret: 'test-secret',
   sendEmail: vi.fn(),
   create: vi.fn(),
-  find: vi.fn(
-    async (_args?: { collection?: string; where?: { name?: { equals?: string } } }) => ({
-      docs: [{ id: 'customer-role' }],
-    }),
-  ),
+  find: vi.fn(async (_args?: { collection?: string; where?: { name?: { equals?: string } } }) => ({
+    docs: [{ id: 'customer-role' }],
+  })),
   count: vi.fn(async ({ where }) => ({ totalDocs: where ? 0 : 1 })),
 }))
 vi.mock('@payload-config', () => ({ default: {} }))
@@ -124,6 +122,7 @@ it('registers free followers with Customer and Wanderwheel Follower roles', asyn
           plan: 'follower',
           email: 'follower@example.com',
           password: 'test-password-long',
+          name: '  Sam Trail  ',
         }),
       }),
     )
@@ -133,6 +132,7 @@ it('registers free followers with Customer and Wanderwheel Follower roles', asyn
         data: {
           email: 'follower@example.com',
           password: 'test-password-long',
+          name: 'Sam Trail',
           roles: ['customer-role', 'follower-role'],
           entitlements: { tier: 'free', source: 'manual' },
         },

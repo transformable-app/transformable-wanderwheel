@@ -27,30 +27,52 @@ export default function SignInScreen() {
   const [signup, setSignup] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(auth.error)
 
+  const serverUnavailable = !server.config
+  const passwordValid = password.length >= 12 && password.length <= 128
+  const signupReady =
+    !signup || (passwordValid && password === confirmPassword && Boolean(email.trim()))
+  const disabled = busy || serverUnavailable || !email.trim() || !password || !signupReady
+
   async function submit() {
-    if (busy || !email.trim() || !password) return
+    if (disabled) return
+    let created = false
+    const normalizedEmail = email.trim().toLowerCase()
     setBusy(true)
     setError(null)
     try {
       if (signup && server.origin) {
-        if (password.length < 12 || password.length > 128)
-          throw Error('Use a password of 12 to 128 characters.')
+        if (!passwordValid) throw new Error('Use a password of 12 to 128 characters.')
+        if (password !== confirmPassword) throw new Error('Passwords do not match.')
         try {
-          await createApiClient(server.origin).registerFree(email.trim(), password)
+          await createApiClient(server.origin).registerFree(normalizedEmail, password, {
+            name: name.trim() || undefined,
+          })
         } catch (e) {
           if (e instanceof MobileError && e.status === 409)
-            throw Error('This email already has an account. Sign in instead.')
-          throw Error('Could not create an account. Check your email address and try again.')
+            throw new Error('An account with this email already exists. Sign in instead.')
+          const message =
+            e instanceof MobileError && e.message !== 'REQUEST_FAILED' ? e.message : null
+          throw new Error(message ?? 'Could not create account. Check your details and try again.')
         }
+        created = true
         setSignup(false)
+        setConfirmPassword('')
       }
-      await auth.signIn(email.trim(), password)
+      await auth.signIn(normalizedEmail, password)
       router.replace('/(tabs)')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Sign-in failed. Please try again.')
+      setError(
+        created
+          ? 'Account created. Sign in to continue.'
+          : cause instanceof Error
+            ? cause.message
+            : 'Sign-in failed. Please try again.',
+      )
     } finally {
       setBusy(false)
     }
@@ -67,8 +89,6 @@ export default function SignInScreen() {
       setBusy(false)
     }
   }
-
-  const serverUnavailable = !server.config
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.paper }]}>
@@ -92,7 +112,7 @@ export default function SignInScreen() {
           </Text>
           <Text style={[styles.subtitle, { color: colors.dim, fontFamily: fonts.body }]}>
             {signup
-              ? 'Use the address that received your invitation and a password of at least 12 characters.'
+              ? 'Sign up with your email to sync trips, stops, and rides. Your first owned trip is included—no invitation required.'
               : 'Sign in to sync trips, stops and rides, or explore in demo mode offline.'}
           </Text>
 
@@ -114,6 +134,26 @@ export default function SignInScreen() {
           )}
 
           <View style={styles.form}>
+            {signup && (
+              <TextInput
+                accessibilityLabel="Name (optional)"
+                autoCapitalize="words"
+                maxLength={100}
+                placeholder="Name (optional)"
+                placeholderTextColor={colors.dim}
+                value={name}
+                onChangeText={setName}
+                style={[
+                  styles.input,
+                  {
+                    color: colors.ink,
+                    backgroundColor: colors.field,
+                    borderColor: colors.rule,
+                    fontFamily: fonts.body,
+                  },
+                ]}
+              />
+            )}
             <TextInput
               accessibilityLabel="Email"
               autoCapitalize="none"
@@ -139,6 +179,7 @@ export default function SignInScreen() {
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
+              autoComplete={signup ? 'new-password' : 'current-password'}
               placeholder="Password"
               placeholderTextColor={colors.dim}
               value={password}
@@ -153,32 +194,57 @@ export default function SignInScreen() {
                 },
               ]}
             />
+            {signup && (
+              <TextInput
+                accessibilityLabel="Confirm password"
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                autoComplete="new-password"
+                placeholder="Confirm password"
+                placeholderTextColor={colors.dim}
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                style={[
+                  styles.input,
+                  {
+                    color: colors.ink,
+                    backgroundColor: colors.field,
+                    borderColor: colors.rule,
+                    fontFamily: fonts.body,
+                  },
+                ]}
+              />
+            )}
 
             <TouchableOpacity
               accessibilityRole="button"
-              disabled={busy || !email.trim() || !password || serverUnavailable}
+              disabled={disabled}
               onPress={() => void submit()}
               style={[
                 styles.primaryBtn,
                 {
-                  backgroundColor:
-                    busy || !email.trim() || !password || serverUnavailable
-                      ? colors.rule
-                      : colors.rust,
+                  backgroundColor: disabled ? colors.rule : colors.rust,
                 },
               ]}
             >
               <Text style={[styles.primaryBtnText, { fontFamily: fonts.body }]}>
-                {busy ? 'Please wait…' : signup ? 'Create free account' : 'Sign in'}
+                {busy ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}
               </Text>
               <ArrowRight size={16} color="#ffffff" />
             </TouchableOpacity>
+            {signup && (
+              <Text style={[styles.hint, { color: colors.dim, fontFamily: fonts.body }]}>
+                Use a password with 12 to 128 characters.
+              </Text>
+            )}
             <TouchableOpacity
               accessibilityRole="button"
               disabled={busy}
               onPress={() => {
                 setSignup(!signup)
                 setError(null)
+                setConfirmPassword('')
               }}
             >
               <Text style={{ color: colors.rust, textAlign: 'center', padding: 10 }}>
@@ -214,7 +280,9 @@ export default function SignInScreen() {
               ]}
             >
               <Compass size={16} color={colors.rust} />
-              <Text style={[styles.secondaryBtnText, { color: colors.rust, fontFamily: fonts.body }]}>
+              <Text
+                style={[styles.secondaryBtnText, { color: colors.rust, fontFamily: fonts.body }]}
+              >
                 Continue in demo mode
               </Text>
             </TouchableOpacity>
@@ -228,7 +296,9 @@ export default function SignInScreen() {
               ]}
             >
               <KeyRound size={16} color={colors.ink} />
-              <Text style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+              <Text
+                style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.body }]}
+              >
                 Forgot password
               </Text>
             </TouchableOpacity>
@@ -242,7 +312,9 @@ export default function SignInScreen() {
               ]}
             >
               <Server size={16} color={colors.ink} />
-              <Text style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
+              <Text
+                style={[styles.secondaryBtnText, { color: colors.ink, fontFamily: fonts.body }]}
+              >
                 Change server
               </Text>
             </TouchableOpacity>
@@ -262,6 +334,7 @@ const styles = StyleSheet.create({
   kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.4 },
   title: { fontSize: 34, fontWeight: '700', lineHeight: 40 },
   subtitle: { fontSize: 15, lineHeight: 22 },
+  hint: { fontSize: 13, lineHeight: 18, marginTop: -4 },
   serverPill: {
     borderWidth: 1,
     borderRadius: 12,
