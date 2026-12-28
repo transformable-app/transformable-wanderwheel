@@ -205,7 +205,6 @@ type TripContextValue = {
   deleteTrip: () => Promise<void>
   members: TripMember[]
   accessClient: () => ReturnType<ReturnType<typeof createApiClient>['trip']>
-  acceptInvite: (url: string) => Promise<void>
   canEdit: boolean
   sendInvite: (email: string, role: InviteRole) => Promise<void>
   createInviteLink: (
@@ -256,7 +255,6 @@ const TripContext = createContext<TripContextValue>({
   accessClient: () => {
     throw Error('No active trip')
   },
-  acceptInvite: async () => {},
   sendInvite: async () => {},
   createInviteLink: async () => ({ token: '', tripId: '' }),
   clearCache: async () => {},
@@ -1011,7 +1009,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     void acceptInvite(pendingUrl).catch(() =>
       Alert.alert(
         'Could not join trip',
-        'Check your account and server, then retry the link in Profile.',
+        'Check your account and server, then reopen the original invite link.',
       ),
     )
   }, [pendingUrl, session, token, serverOrigin, isDemoMode, acceptInvite])
@@ -1058,7 +1056,6 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         deleteTrip,
         members,
         accessClient,
-        acceptInvite,
         canEdit: isDemo || myRole === 'owner' || myRole === 'editor',
         sendInvite,
         createInviteLink,

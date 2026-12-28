@@ -77,10 +77,8 @@ export default function ProfileScreen() {
     pendingSyncCount,
     refresh,
     selectTrip,
-    acceptInvite,
     clearCache,
   } = useTrip()
-  const [link, setLink] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [tripModal, setTripModal] = useState<TripManagementModalKind | null>(null)
@@ -230,37 +228,6 @@ export default function ProfileScreen() {
           {session ? 'Your Wanderwheel' : 'Demo mode.'}
         </Text>
 
-        {session && !isDemoMode && (
-          <View style={[styles.card, { borderColor: colors.rule }]}>
-            <TextInput
-              placeholder="Paste a trip invite link"
-              placeholderTextColor={colors.dim}
-              style={{ color: colors.ink, padding: 12 }}
-              value={link}
-              onChangeText={setLink}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <TouchableOpacity
-              style={[styles.tripActionBtn, { borderColor: colors.rule }]}
-              disabled={accountBusy || !link.trim()}
-              onPress={async () => {
-                setBusy(true)
-                try {
-                  await acceptInvite(link)
-                  setLink('')
-                  setFeedback('Trip joined.')
-                } catch {
-                  setFeedback('Check the invite, your account email and the selected server.')
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            >
-              <Text style={{ color: colors.rust }}>Accept invite link</Text>
-            </TouchableOpacity>
-          </View>
-        )}
         {!isDemo && (
           <>
             <Text style={[styles.sectionLabel, { color: colors.rust, fontFamily: fonts.body }]}>

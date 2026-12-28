@@ -1061,6 +1061,7 @@ export const myPlugin =
 - `trips`, `stops`, `rides` and `trip-shares` (`src/collections/Wanderwheel.ts`) are private journals written by the mobile API (`src/endpoints/wanderwheel.ts`). The endpoint sets `req.context.wanderwheel = true` and writes through direct MongoDB compare-and-set on `revision` with `$inc`; generic Payload updates stay disabled for these collections. Do not re-enable collection-wide update/delete access.
 - `trips` is additionally admin-managed: users with the `Admin` role can read, create, edit and delete trips from the admin panel in every environment. Admins can inspect `stops`, `rides` and `trip-shares` and delete selected IDs via `/api/wanderwheel/admin/delete`. Keep generic writes disabled and share locations private.
 - Admin trip edits must bump `revision` (see `bumpTripRevision`) so mobile clients holding a stale `If-Match` revision get `412 REVISION_CONFLICT` instead of overwriting the change. Admin-created trips get auto-generated `requestKey`/`digest` idempotency fields, and deleting a trip cascades to its stops, rides and shares.
+- The mobile API validates `clientId` with `z.uuid()` (see `src/lib/wanderwheel/schema.ts`), and React Native has no global `crypto.randomUUID`. Generate request client IDs with `uuid.v4()` from `expo-modules-core` (the same source `TripContext.createTrip` uses); never fall back to a timestamp/random string, which the server rejects with `422 INVALID_INPUT`.
 
 ## Mobile iOS Simulator Build (Command Line)
 
@@ -1083,7 +1084,7 @@ export const myPlugin =
 
   ```sh
   xcrun simctl install booted /tmp/wanderwheel-derived/Build/Products/Debug-iphonesimulator/Wanderwheel.app
-  xcrun simctl launch booted app.transformable.wanderwheel
+  xcrun simctl launch booted app.transformable.wanderwheel -RCT_jsLocation localhost:8081
   ```
 
 - Confirm Metro responds at `http://127.0.0.1:8081/status` and capture the simulator display with `xcrun simctl io booted screenshot /tmp/wanderwheel-simulator.png`. `simctl` needs host access to CoreSimulator; Device Hub access being off does not prevent this CLI path when CoreSimulator is available.
@@ -1100,7 +1101,7 @@ export const myPlugin =
   xcodebuild -workspace ios/Wanderwheel.xcworkspace -scheme Wanderwheel -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" -derivedDataPath /tmp/wanderwheel-derived IPHONEOS_DEPLOYMENT_TARGET=15.0 build
   xcrun simctl boot "$SIMULATOR_UDID" # only if it is not already booted
   xcrun simctl install "$SIMULATOR_UDID" /tmp/wanderwheel-derived/Build/Products/Debug-iphonesimulator/Wanderwheel.app
-  xcrun simctl launch "$SIMULATOR_UDID" app.transformable.wanderwheel
+  xcrun simctl launch "$SIMULATOR_UDID" app.transformable.wanderwheel -RCT_jsLocation localhost:8081
   ```
 
   The SVG sources in `assets/wanderwheel-mark.svg` and `assets/wanderwheel-adaptive.svg` mirror `WanderwheelMark.tsx`; use `pnpm generate:icons` instead of ImageMagick to rasterize them because its SVG delegate may omit stroked paths. For a simulator app that does not depend on Metro, repeat the build with `-configuration Release` and install from `Release-iphonesimulator/Wanderwheel.app`; that build embeds `main.jsbundle`. Debug builds need Metro at `http://127.0.0.1:8081/status`, started with `pnpm start --dev-client --offline --port 8081` in another terminal. iOS 27 currently rejects launch because the generated app delegate has not adopted the required UIScene lifecycle; use an iOS 26.5 simulator for launch verification until that migration is implemented. If Xcode reports an invalid workspace or CoreSimulator connection errors, rerun Xcode and `simctl` with host access; the restricted shell may not be able to contact CoreSimulator.
@@ -1220,3 +1221,13 @@ For deeper exploration of specific topics, refer to the context files located in
 - GitHub: https://github.com/payloadcms/payload
 - Examples: https://github.com/payloadcms/payload/tree/main/examples
 - Templates: https://github.com/payloadcms/payload/tree/main/templates
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

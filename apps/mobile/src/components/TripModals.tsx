@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
+import { uuid } from 'expo-modules-core'
 import {
   Bike,
   Camera,
@@ -86,10 +87,9 @@ function buildInstant(dateStr: string, timeStr: string): string {
 }
 
 function makeClientId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID()
-  }
-  return `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  // React Native has no global crypto.randomUUID, and the mobile API requires a
+  // UUID clientId, so always use the native generator from expo-modules-core.
+  return uuid.v4()
 }
 
 export function TripModals({ modal, onChangeModal }: Props) {

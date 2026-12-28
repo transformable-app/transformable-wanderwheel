@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { uuid } from 'expo-modules-core'
 import { useSession } from '@/auth/AuthProvider'
 import { useServer } from '@/config/ServerProvider'
 import { createApiClient } from '@/lib/api'
@@ -241,10 +242,9 @@ export function CarPlaySync() {
       addCarPlayListener('onCarPlayAddPitStop', ({ pitStopId }) => {
         const match = pitStopsRef.current.find((p) => p.id === pitStopId)
         if (!match || !currentDay) return
-        const clientId =
-          typeof globalThis.crypto?.randomUUID === 'function'
-            ? globalThis.crypto.randomUUID()
-            : `cp-${Date.now()}`
+        // The mobile API requires a UUID clientId; React Native has no global
+        // crypto.randomUUID, so use the native generator from expo-modules-core.
+        const clientId = uuid.v4()
         void createStop({
           dayId: currentDay.id,
           name: match.name,
