@@ -24,6 +24,7 @@ import {
 } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
+import { useSession } from '@/auth/AuthProvider'
 import { useTrip } from '@/lib/TripContext'
 import { useWeather } from '@/lib/useWeather'
 import { WanderwheelMark } from '@/components/WanderwheelMark'
@@ -33,14 +34,22 @@ import { TimelineEntry } from '@/components/TimelineEntry'
 import { JournalMap } from '@/components/JournalMap'
 import { OfflineBanner } from '@/components/OfflineBanner'
 import { TripModals, type TripModalState } from '@/components/TripModals'
+import {
+  TripManagementModals,
+  type TripManagementModalKind,
+} from '@/components/TripManagementModals'
 import { landscape } from '@web/components/Journal/scene'
 
 export default function TodayScreen() {
   const [visit, replay] = React.useReducer((value: number) => value + 1, 0)
   const [modal, setModal] = React.useState<TripModalState>(null)
+  const [tripModal, setTripModal] = React.useState<TripManagementModalKind | null>(null)
   useFocusEffect(React.useCallback(() => { replay() }, []))
   const { mode, colors, toggle } = useTheme()
+  const { session, token, isDemoMode } = useSession()
   const {
+    tripId,
+    trips,
     title,
     origin,
     days,
@@ -53,7 +62,11 @@ export default function TodayScreen() {
     refresh,
     isSyncing,
     canEdit,
+    isDemo,
   } = useTrip()
+  const showCreateTrip = Boolean(
+    session && token && !isDemoMode && !isDemo && !tripId && trips.length === 0,
+  )
   const milesTraveled = Math.round(traveledDistanceM / 1609.344).toLocaleString('en-US')
   const milesToGo = Math.max(
     0,
@@ -146,6 +159,21 @@ export default function TodayScreen() {
         </View>
 
         <OfflineBanner />
+
+        {showCreateTrip && (
+          <View style={styles.createTripContainer}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => setTripModal('new-trip')}
+              style={[styles.createTripBtn, { backgroundColor: colors.rust }]}
+            >
+              <Plus size={18} color="#ffffff" />
+              <Text style={[styles.actionLabel, { color: '#ffffff', fontFamily: fonts.body }]}>
+                Create trip
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Hero Poster */}
         <View style={[styles.hero, { backgroundColor: colors.hero }]}>
@@ -243,6 +271,7 @@ export default function TodayScreen() {
         </View>
       </ScrollView>
       <TripModals modal={modal} onChangeModal={setModal} />
+      <TripManagementModals modal={tripModal} onClose={() => setTripModal(null)} />
     </SafeAreaView>
   )
 }
@@ -298,6 +327,19 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 16,
     marginTop: 16,
+  },
+  createTripContainer: {
+    paddingHorizontal: 16,
+    marginBottom: 16,
+  },
+  createTripBtn: {
+    minHeight: 48,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginHorizontal: 16,
   },
   actionBtn: {
     flex: 1,

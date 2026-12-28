@@ -1,3 +1,4 @@
+import { uuid } from 'expo-modules-core'
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { InviteRole, TripMember } from '@web/lib/wanderwheel/client'
 import { Alert, AppState } from 'react-native'
@@ -14,6 +15,8 @@ import bundledDemoJson from '@web/lib/wanderwheel/demoSnapshot.json'
 import type { TimelineItem } from '@/components/TimelineEntry'
 
 export type PlaceMatch = {
+  city: string
+  region: string
   name: string
   point: [number, number]
   placeId?: string
@@ -512,13 +515,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       const first =
         (targetId ? list.docs.find((d) => d.id === targetId) : undefined) ?? list.docs[0]
       if (!first) {
+        // Preview the sample journal without switching the signed-in account to demo mode.
         resetDemo()
         setMyRole(null)
         setIsDemo(false)
-        setTitle('No trips yet')
-        setTimeline([])
-        setRoute(undefined)
-        dayCacheRef.current.clear()
         await cacheStorage.remove(cacheKeys.trip(cacheScope)).catch(() => {})
         setIsOffline(false)
         setIsFromCache(false)
@@ -602,7 +602,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const setDayIndex = useCallback(
     (nextIndex: number) => {
       setDayIndexState(nextIndex)
-      if (isDemo) {
+      if (isDemo || !tripId) {
         if (demoTimelineRef.current) {
           const targetDay = days[nextIndex]
           setTimeline(
@@ -859,6 +859,8 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       if (isDemo || !serverOrigin || !token) return []
       const res = await getClient().geocode(query)
       return res.results.map((r) => ({
+        city: r.name,
+        region: r.region,
         name: r.region ? `${r.name}, ${r.region}` : r.name,
         point: [r.longitude, r.latitude],
       }))
@@ -896,12 +898,8 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const createTrip = useCallback(
     async (input: TripCreateInput) => {
       if (isDemo) throw new Error('Sign in to create trips.')
-      const clientId =
-        typeof globalThis.crypto?.randomUUID === 'function'
-          ? globalThis.crypto.randomUUID()
-          : `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
       const created = await getClient().create({
-        clientId,
+        clientId: uuid.v4(),
         autoPlan: true,
         title: input.title,
         origin: input.origin,

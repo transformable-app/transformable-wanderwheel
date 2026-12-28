@@ -894,7 +894,7 @@ export default function Journal({
         plannedDistanceM: Math.round(+get('distance') * 1609.344),
         traveledDistanceM: 0,
         status: 'planned',
-        ...(plannedRoute ? { route: plannedRoute } : {}),
+        ...(plannedRoute && get('distance') ? { route: plannedRoute } : {}),
         days: Array.from({ length }, (_, i) => {
           const wp = waypoints[i]
           return {
@@ -1944,7 +1944,7 @@ export default function Journal({
                     defaultTimeZone={defaultZone()}
                   />
                   {[
-                    ['distance', 'Road miles'],
+                    ['distance', 'Road miles (optional)'],
                     ['start', 'Start date'],
                     ['end', 'End date'],
                   ].map(([k, label]) => (
@@ -1952,7 +1952,10 @@ export default function Journal({
                       <label>
                         {label}
                         <Input
-                          required
+                          required={k !== 'distance'}
+                          onClick={k === 'distance' ? undefined : (event) => {
+                            try { event.currentTarget.showPicker?.() } catch { /* Native input remains usable. */ }
+                          }}
                           name={k}
                           type={k === 'distance' ? 'number' : 'date'}
                           min={k === 'distance' ? '0' : undefined}
@@ -1968,11 +1971,13 @@ export default function Journal({
                           }
                         />
                       </label>
-                      {k === 'distance' && (routing || plannedRoute) && (
+                      {k === 'distance' && (
                         <small>
                           {routing
                             ? 'Calculating driving route…'
-                            : 'Estimated via Google Directions.'}
+                            : plannedRoute && roadMiles && !milesManualRef.current
+                              ? 'Estimated via Google Directions.'
+                              : 'Leave blank to estimate distance using Google Directions.'}
                         </small>
                       )}
                     </div>

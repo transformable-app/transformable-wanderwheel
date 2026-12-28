@@ -1,8 +1,11 @@
+import { TripCalendar } from './TripCalendar'
+import { buildTripDays, plannedDistanceMeters } from '@/lib/buildTripDays'
 import { useServer } from '@/config/ServerProvider'
 import { changeMembership, type PendingInvite, type InviteRole } from '@web/lib/wanderwheel/client'
 import React, { useEffect, useState } from 'react'
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -22,7 +25,6 @@ import { fonts } from '@/theme/tokens'
 import {
   useTrip,
   type PlaceMatch,
-  type TripDay,
   type TripStatus,
 } from '@/lib/TripContext'
 
@@ -93,7 +95,8 @@ export function TripManagementModals({ modal, onClose }: Props) {
 
   const [startDate, setStartDate] = useState(todayIso())
   const [endDate, setEndDate] = useState(addDaysIso(todayIso(), 3))
-  const [plannedMiles, setPlannedMiles] = useState('120')
+  const [plannedMiles, setPlannedMiles] = useState('')
+  const [calendar, setCalendar] = useState<'start' | 'end' | null>(null)
   const [routeDetails, setRouteDetails] = useState('')
 
   // Trip progress state
@@ -157,7 +160,8 @@ export function TripManagementModals({ modal, onClose }: Props) {
       setDestResults([])
       setStartDate(start)
       setEndDate(addDaysIso(start, 3))
-      setPlannedMiles('120')
+      setPlannedMiles('')
+      setCalendar(null)
       setRouteDetails('')
     } else if (modal === 'trip-progress') {
       setEditTitle(title)
@@ -220,27 +224,15 @@ export function TripManagementModals({ modal, onClose }: Props) {
       setError('Choose between 1 and 365 days.')
       return
     }
-    const miles = Number(plannedMiles)
-    if (!Number.isFinite(miles) || miles <= 0) {
+    const plannedDistanceM = plannedDistanceMeters(plannedMiles)
+    if (plannedDistanceM === null) {
       setError('Enter a valid planned distance in miles.')
       return
     }
 
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'
-    const originName = originPlace.name.trim()
-    const destName = destPlace.name.trim()
-    const tripTitle = `${originName.split(',')[0].trim()} to ${destName.split(',')[0].trim()}`.slice(
-      0,
-      100,
-    )
-    const tripDays: TripDay[] = Array.from({ length }, (_, i) => ({
-      id: `day-${i + 1}`,
-      city: destName,
-      region: '',
-      timeZone: tz,
-      center: destPlace.point,
-      date: new Date(startMs + i * 86400000).toISOString().slice(0, 10),
-    }))
+    const tripTitle = `${originPlace.city} to ${destPlace.city}`.slice(0, 100)
+    const tripDays = buildTripDays(destPlace, startMs, length, tz)
 
     setBusy(true)
     setError(null)
@@ -248,9 +240,9 @@ export function TripManagementModals({ modal, onClose }: Props) {
     try {
       await createTrip({
         title: tripTitle,
-        origin: originName,
+        origin: originPlace.name.slice(0, 100),
         originPoint: originPlace.point,
-        plannedDistanceM: Math.round(miles * 1609.344),
+        plannedDistanceM,
         routeDetails: routeDetails.trim() || undefined,
         days: tripDays,
       })
@@ -507,50 +499,56 @@ export function TripManagementModals({ modal, onClose }: Props) {
                 ))}
 
                 <View style={styles.twoCol}>
-                  <View style={styles.col}>
-                    <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
-                      START (YYYY-MM-DD)
-                    </Text>
-                    <TextInput
-                      style={[
-                        styles.input,
-                        {
-                          color: colors.ink,
-                          borderColor: colors.rule,
-                          backgroundColor: colors.paper,
-                          fontFamily: fonts.body,
-                        },
-                      ]}
-                      value={startDate}
-                      onChangeText={setStartDate}
-                      placeholder="2026-06-15"
-                      placeholderTextColor={colors.dim}
-                    />
-                  </View>
-                  <View style={styles.col}>
-                    <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
-                      END (YYYY-MM-DD)
-                    </Text>
-                    <TextInput
-                      style={[
-                        styles.input,
-                        {
-                          color: colors.ink,
-                          borderColor: colors.rule,
-                          backgroundColor: colors.paper,
-                          fontFamily: fonts.body,
-                        },
-                      ]}
-                      value={endDate}
-                      onChangeText={setEndDate}
-                      placeholder="2026-06-18"
-                      placeholderTextColor={colors.dim}
-                    />
-                  </View>
+                  {(['start', 'end'] as const).map((field) => {
+                    const value = field === 'start' ? startDate : endDate
+                    const label = field === 'start' ? 'Start date' : 'End date'
+                    const formatted = new Date(value).toLocaleDateString(undefined, {
+                      month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+                    })
+                    return (
+                      <View key={field} style={styles.col}>
+                        <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
+                          {label.toUpperCase()}
+                        </Text>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel={label + ', ' + formatted}
+                          accessibilityState={{ expanded: calendar === field }}
+                          onPress={() => {
+                            Keyboard.dismiss()
+                            setCalendar(calendar === field ? null : field)
+                          }}
+                        >
+                          <Text style={[styles.input, { color: colors.ink, borderColor: calendar === field ? colors.ink : colors.rule, backgroundColor: colors.paper, fontFamily: fonts.body }]}>
+                            {formatted}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    )
+                  })}
                 </View>
+                {calendar && (
+                  <TripCalendar
+                    key={calendar}
+                    value={calendar === 'start' ? startDate : endDate}
+                    min={calendar === 'start' ? todayIso() : startDate}
+                    max={calendar === 'start' ? '9999-12-31' : addDaysIso(startDate, 364)}
+                    onSelect={(date) => {
+                      if (calendar === 'start') {
+                        if (date > endDate || addDaysIso(date, 364) < endDate) {
+                          const duration = (Date.parse(endDate) - Date.parse(startDate)) / 86400000
+                          setEndDate(addDaysIso(date, duration))
+                        }
+                        setStartDate(date)
+                      } else setEndDate(date)
+                      setCalendar(null)
+                      setError(null)
+                    }}
+                  />
+                )}
 
                 <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
-                  PLANNED DISTANCE (MILES)
+                  PLANNED DISTANCE (MILES, OPTIONAL)
                 </Text>
                 <TextInput
                   style={[
@@ -565,7 +563,11 @@ export function TripManagementModals({ modal, onClose }: Props) {
                   keyboardType="numeric"
                   value={plannedMiles}
                   onChangeText={setPlannedMiles}
+                  onFocus={() => setCalendar(null)}
                 />
+                <Text style={{ color: colors.dim, fontFamily: fonts.body, fontSize: 13 }}>
+                  Leave blank to estimate distance using Google Directions.
+                </Text>
 
                 <Text style={[styles.label, { color: colors.dim, fontFamily: fonts.body }]}>
                   ROUTE NOTES (OPTIONAL)
