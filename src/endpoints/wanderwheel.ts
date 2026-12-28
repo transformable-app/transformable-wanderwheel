@@ -1144,9 +1144,22 @@ async function handle(req: PayloadRequest, action: string) {
       .map(effectiveStop)
       .filter((d) => !day || d.dayId === day.id)
       .map((d) => serializeStop(d, done.has(d.id)))
-      .sort((a, b) =>
-        (a.scheduledAt ?? a.visitedAt ?? '').localeCompare(b.scheduledAt ?? b.visitedAt ?? ''),
-      )
+    const dayTimeline = day
+      ? [
+          ...timeline,
+          ...rides
+            .filter((ride) => s.ride.parse(ride.body).dayId === day.id)
+            .map((ride) => ({ ...serializeRide(ride), status: 'logged' as const })),
+        ].sort((a, b) => {
+          const instant = (item: {
+            visitedAt?: string | null
+            scheduledAt?: string
+            startedAt?: string
+          }) =>
+            Date.parse(item.visitedAt ?? item.scheduledAt ?? item.startedAt ?? '') || 0
+          return instant(a) - instant(b) || a.id.localeCompare(b.id)
+        })
+      : timeline
     if (!day) {
       const saved = rides.map(serializeRide)
       const entries = [
@@ -1168,7 +1181,7 @@ async function handle(req: PayloadRequest, action: string) {
       apiVersion: '1',
       trip: info,
       day: { ...day, number: data.days.indexOf(day) + 1 },
-      timeline,
+      timeline: dayTimeline,
       nearby:
         picks
           ?.sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))

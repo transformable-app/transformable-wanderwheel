@@ -198,11 +198,17 @@ it.skipIf(!usesTestDatabase)(
       distanceM: 4023,
       startedAt: entry.scheduledAt,
     }
-    for (let i = 0; i < 2; i++) await call(path + '/rides', 'POST', ride, me.token, 201)
+    const savedRide = await call(path + '/rides', 'POST', ride, me.token, 201)
+    await call(path + '/rides', 'POST', ride, me.token, 201)
     await call(path + '/rides', 'POST', { ...ride, distanceM: 500 }, me.token, 409)
     expect((await call(path + '/logbook')).rideCount).toBe(1)
     const today = await call(path + '/days/' + day.id)
-    expect(today.timeline[0].status).toBe('logged')
+    expect(today.timeline.map((item: { id: string }) => item.id)).toContain(stop.id)
+    expect(today.timeline.map((item: { id: string }) => item.id)).toContain(savedRide.id)
+    expect(today.timeline.find((item: { id: string }) => item.id === savedRide.id)).toMatchObject({
+      kind: 'ride',
+      status: 'logged',
+    })
     expect(today.nearby).toHaveLength(2)
     expect(today.nearbyStatus).toBe('ok')
     await call(path + '/stops/' + stop.id, 'PATCH', { note: 'Saved' })

@@ -27,6 +27,7 @@ import {
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
 import { useTrip, type PlaceMatch } from '@/lib/TripContext'
+import { buildZonedInstant } from '@/lib/buildZonedInstant'
 import type { TimelineItem } from '@/components/TimelineEntry'
 
 export type TripModalKind =
@@ -71,19 +72,6 @@ function defaultTimeValue(iso?: string | null, timeZone?: string) {
   } catch {
     return '12:00'
   }
-}
-
-function buildInstant(dateStr: string, timeStr: string): string {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim())
-  const hours = match ? Math.min(23, Math.max(0, Number(match[1]))) : 12
-  const minutes = match ? Math.min(59, Math.max(0, Number(match[2]))) : 0
-  const hh = String(hours).padStart(2, '0')
-  const mm = String(minutes).padStart(2, '0')
-  const parsed = new Date(`${dateStr}T${hh}:${mm}:00`)
-  if (Number.isNaN(parsed.getTime())) {
-    return new Date().toISOString()
-  }
-  return parsed.toISOString()
 }
 
 function makeClientId(): string {
@@ -260,7 +248,13 @@ export function TripModals({ modal, onChangeModal }: Props) {
       return
     }
 
-    const when = buildInstant(targetDay.date, time)
+    let when: string
+    try {
+      when = buildZonedInstant(targetDay.date, time, targetDay.timeZone)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Enter a valid time.')
+      return
+    }
 
     if (modal.kind === 'log-ride') {
       const distNum = Number(distance)

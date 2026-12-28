@@ -9,6 +9,7 @@ import { useServer } from '@/config/ServerProvider'
 import { CACHE_PREFIX, cacheKeys, cacheStorage } from '@/cache/cacheStorage'
 import { isTransientError } from '@/cache/network'
 import { offlineQueue } from '@/cache/offlineQueue'
+import { fetchAllLogbookRides, mergeDayRides } from './mergeDayRides'
 import { cities } from '@web/components/Journal/cities'
 import { rebaseDemoSnapshot, type DemoDiscovery, type DemoSnapshot } from '@web/lib/wanderwheel/demoTrip'
 import bundledDemoJson from '@web/lib/wanderwheel/demoSnapshot.json'
@@ -306,6 +307,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   dayIndexRef.current = dayIndex
   const tripIdRef = useRef<string | null>(tripId)
   tripIdRef.current = tripId
+  const tripRidesRef = useRef<{
+    tripId: string | null
+    rides: TimelineItem[]
+    authoritative: boolean
+  }>({
+    tripId: null,
+    rides: [],
+    authoritative: false,
+  })
 
   const applyDemoSnapshot = useCallback((snap: DemoSnapshot) => {
     const snapDays = (snap.trip.planningDays ?? snap.trip.days) as TripDay[]
@@ -342,6 +352,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     setIsFromCache(false)
     setLastSyncedAt(null)
     dayCacheRef.current.clear()
+    tripRidesRef.current = { tripId: null, rides: [], authoritative: false }
   }, [])
 
   const resetDemo = useCallback(() => {
@@ -438,6 +449,9 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       allDays: TripDay[],
       activeDayId: string,
       client: ReturnType<typeof createApiClient>,
+      rides: TimelineItem[],
+      ridesAreAuthoritative: boolean,
+      isCurrentTrip: () => boolean,
     ) => {
       const others = allDays.filter((d) => d.id !== activeDayId)
       const BATCH_SIZE = 3
@@ -447,7 +461,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
           batch.map(async (day) => {
             try {
               const res = await client.trip(id).day(day.id)
-              const items = res.timeline as TimelineItem[]
+              if (!isCurrentTrip()) return
+              const items = mergeDayRides(
+                day.id,
+                res.timeline as TimelineItem[],
+                ridesAreAuthoritative
+                  ? rides
+                  : [...(dayCacheRef.current.get(day.id) ?? []).filter((item) => item.kind === 'ride'), ...rides],
+                ridesAreAuthoritative,
+              )
               dayCacheRef.current.set(day.id, items)
               await cacheStorage.set<CachedDayPayload>(cacheKeys.day(scope, id, day.id), {
                 dayId: day.id,
@@ -529,15 +551,42 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         fullDays.findIndex((d) => d.id === full.currentDayId),
       )
       const activeDay = fullDays[idx]
-      const [dayRes, routeRes] = await Promise.all([
+      const [dayRes, routeRes, logbookResult] = await Promise.all([
         activeDay ? client.trip(first.id).day(activeDay.id) : Promise.resolve(null),
         client.trip(first.id).route().catch(() => null),
+        fetchAllLogbookRides((logbookPage) => client.trip(first.id).logbook(logbookPage))
+          .then((rides) => ({
+            rides: rides.map((ride) => ({ ...ride, status: 'logged' })),
+            ok: true as const,
+          }))
+          .catch(() => ({ rides: [] as TimelineItem[], ok: false as const })),
       ])
-      const activeTimeline = (dayRes?.timeline ?? []) as TimelineItem[]
+      if (tripIdRef.current !== targetId) return
+      if (first.id !== targetId) dayCacheRef.current.clear()
+      const cachedActiveTimeline = dayCacheRef.current.get(activeDay?.id ?? '') ?? []
+      const previousRides = tripRidesRef.current.tripId === first.id ? tripRidesRef.current : null
+      const tripRides = logbookResult.ok ? logbookResult.rides : previousRides?.rides ?? []
+      const ridesAreAuthoritative = logbookResult.ok || previousRides?.authoritative === true
+      if (logbookResult.ok || !previousRides) {
+        tripRidesRef.current = {
+          tripId: first.id,
+          rides: tripRides,
+          authoritative: logbookResult.ok,
+        }
+      }
+      const activeTimeline = activeDay
+        ? mergeDayRides(
+            activeDay.id,
+            (dayRes?.timeline ?? []) as TimelineItem[],
+            ridesAreAuthoritative
+              ? tripRides
+              : [...cachedActiveTimeline.filter((item) => item.kind === 'ride'), ...tripRides],
+            ridesAreAuthoritative,
+          )
+        : []
       const nextRoute = routeRes?.route?.coordinates
 
       if (tripIdRef.current !== targetId) return
-      if (first.id !== targetId) dayCacheRef.current.clear()
       setMembers(full.members)
       setTripId(first.id)
       setTitle(full.title)
@@ -575,7 +624,17 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
           cacheKeys.day(cacheScope, first.id, activeDay.id),
           { dayId: activeDay.id, timeline: activeTimeline },
         )
-        void prefetchOtherDays(cacheScope, first.id, fullDays, activeDay.id, client)
+        const expectedTripId = first.id
+        void prefetchOtherDays(
+          cacheScope,
+          first.id,
+          fullDays,
+          activeDay.id,
+          client,
+          tripRides,
+          ridesAreAuthoritative,
+          () => tripIdRef.current === expectedTripId,
+        )
       }
     } catch (err) {
       if (isTransientError(err)) {
@@ -627,10 +686,20 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         setTimeline([])
         void cacheStorage
           .get<CachedDayPayload>(cacheKeys.day(cacheScope, tripId, targetDay.id))
-          .then((entry) => {
-            if (entry?.value && dayIndexRef.current === nextIndex) {
-              dayCacheRef.current.set(targetDay.id, entry.value.timeline)
-              setTimeline(entry.value.timeline)
+          .then(async (entry) => {
+            if (entry?.value && tripIdRef.current === tripId && dayIndexRef.current === nextIndex) {
+              const items = mergeDayRides(
+                targetDay.id,
+                entry.value.timeline,
+                tripRidesRef.current.tripId === tripId ? tripRidesRef.current.rides : [],
+                tripRidesRef.current.tripId === tripId && tripRidesRef.current.authoritative,
+              )
+              dayCacheRef.current.set(targetDay.id, items)
+              setTimeline(items)
+              await cacheStorage.set<CachedDayPayload>(
+                cacheKeys.day(cacheScope, tripId, targetDay.id),
+                { dayId: targetDay.id, timeline: items },
+              )
             }
           })
       }
@@ -642,7 +711,20 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
           .trip(tripId)
           .day(targetDay.id)
           .then(async (res) => {
-            const items = res.timeline as TimelineItem[]
+            if (tripIdRef.current !== tripId) return
+            const isAuthoritative =
+              tripRidesRef.current.tripId === tripId && tripRidesRef.current.authoritative
+            const items = mergeDayRides(
+              targetDay.id,
+              res.timeline as TimelineItem[],
+              isAuthoritative
+                ? tripRidesRef.current.rides
+                : [
+                    ...(dayCacheRef.current.get(targetDay.id) ?? []).filter((item) => item.kind === 'ride'),
+                    ...(tripRidesRef.current.tripId === tripId ? tripRidesRef.current.rides : []),
+                  ],
+              isAuthoritative,
+            )
             dayCacheRef.current.set(targetDay.id, items)
             if (dayIndexRef.current === nextIndex) {
               setTimeline(items)
@@ -803,6 +885,12 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
           status: 'logged',
           revision: 1,
         }
+        demoTimelineRef.current = [
+          ...(demoTimelineRef.current ?? []).map((item) =>
+            item.id === body.stopId ? { ...item, status: 'logged' } : item,
+          ),
+          entry,
+        ]
         setTimeline((prev) =>
           [
             ...prev.map((item) =>
@@ -823,6 +911,9 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const updateRide = useCallback(
     async (id: string, patch: RidePatchInput, revision: number) => {
       if (isDemo) {
+        demoTimelineRef.current = (demoTimelineRef.current ?? []).map((item) =>
+          item.id === id ? { ...item, ...patch, revision: (item.revision ?? 1) + 1 } : item,
+        )
         setTimeline((prev) =>
           prev.map((item) =>
             item.id === id
@@ -842,6 +933,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const deleteRide = useCallback(
     async (id: string, revision: number) => {
       if (isDemo) {
+        demoTimelineRef.current = (demoTimelineRef.current ?? []).filter((item) => item.id !== id)
         setTimeline((prev) => prev.filter((item) => item.id !== id))
         return
       }

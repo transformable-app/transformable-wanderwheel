@@ -326,7 +326,7 @@ export function wanderwheel(
           request<{
             trip: Summary
             day: Trip['days'][number] & { number: number }
-            timeline: Entry[]
+            timeline: (Entry | (Ride & { status: 'logged' }))[]
             nearby: Card[]
             nearbyStatus: 'ok' | 'unavailable'
           }>(path + '/days/' + segment(key)),

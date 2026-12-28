@@ -5,7 +5,18 @@ import Journal from '@/components/Journal'
 import type { DemoSnapshot } from '@/lib/wanderwheel/demoTrip'
 import demo from '@/lib/wanderwheel/demoSnapshot.json'
 
-const state = vi.hoisted(() => ({ deleted: false, role: 'owner' }))
+const state = vi.hoisted(() => ({ deleted: false, role: 'owner', includeRide: false }))
+const savedRide = vi.hoisted(() => ({
+  id: 'd'.repeat(24),
+  revision: 3,
+  dayId: 'day-1',
+  kind: 'ride',
+  name: 'Riverfront ride',
+  startedAt: '2026-06-11T19:00:00Z',
+  distanceM: 4023,
+  durationS: 1200,
+  status: 'logged',
+}))
 const deleteStop = vi.hoisted(() =>
   vi.fn(async () => {
     state.deleted = true
@@ -47,6 +58,7 @@ vi.mock('@/lib/wanderwheel/client', async (original) => ({
           timeline:
             id === 'day-1' && !state.deleted
               ? [
+                  ...(state.includeRide ? [savedRide] : []),
                   {
                     id: 'c'.repeat(24),
                     revision: 2,
@@ -60,7 +72,7 @@ vi.mock('@/lib/wanderwheel/client', async (original) => ({
               : [],
         }),
         logbook: async () => ({
-          docs: [],
+          docs: state.includeRide ? [savedRide] : [],
           hasNextPage: false,
           rideCount: 0,
           totalRideDistanceM: 0,
@@ -77,6 +89,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   state.deleted = false
   state.role = 'owner'
+  state.includeRide = false
   deleteStop.mockClear()
 })
 async function start(initialDemo?: DemoSnapshot) {
@@ -103,6 +116,15 @@ it('confirms saved-entry deletion and refreshes the itinerary', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Delete permanently' }))
   await waitFor(() => expect(deleteStop).toHaveBeenCalledWith('c'.repeat(24), 2))
   await waitFor(() => expect(screen.queryByRole('button', { name: /Lake picnic/ })).toBeNull())
+})
+it('shows a saved ride once when both the day and logbook responses include it', async () => {
+  state.includeRide = true
+  await start()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Logbook' })[0])
+  expect(await screen.findAllByRole('button', { name: /Riverfront ride/ })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /Riverfront ride/ }))
+  expect(await screen.findByRole('dialog')).toBeTruthy()
+  expect(screen.getByRole('dialog').textContent).toContain('Riverfront ride')
 })
 it('allows canceling trip deletion before any write', async () => {
   await start()

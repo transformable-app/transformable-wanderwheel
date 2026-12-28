@@ -610,10 +610,11 @@ export default function Journal({
         client.route().catch(() => null),
       ])
       if (seq.current !== n) return
-      save([
+      const journalEntries = [
         ...timelines.flatMap((timeline) => timeline.timeline),
         ...logs.docs.filter((d) => d.kind === 'ride' || d.dayId !== day.id),
-      ])
+      ]
+      save(Array.from(new Map(journalEntries.map((entry) => [entry.id, entry])).values()))
       setNearby(items?.docs ?? result.nearby)
       path(map?.route?.coordinates)
       total(logs.rideCount + ' rides · ' + miles(logs.totalRideDistanceM) + ' mi')
