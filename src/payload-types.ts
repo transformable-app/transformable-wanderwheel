@@ -196,6 +196,7 @@ export interface Config {
       ingestWanderwheelUtilities: TaskIngestWanderwheelUtilities;
       ingestWanderwheelLodging: TaskIngestWanderwheelLodging;
       enrichWanderwheelTrip: TaskEnrichWanderwheelTrip;
+      advanceWanderwheelProgress: TaskAdvanceWanderwheelProgress;
       schedulePublish: TaskSchedulePublish;
       inline: {
         input: unknown;
@@ -260,6 +261,16 @@ export interface Trip {
     | null;
   requestKey: string;
   digest: string;
+  createdOnPaidPlan?: boolean | null;
+  progressState?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   inviteState?:
     | {
         [k: string]: unknown;
@@ -315,6 +326,8 @@ export interface User {
       }[]
     | null;
   roleNames?: string[] | null;
+  freeTripsCreated?: number | null;
+  freeTripReservation?: string | null;
   revenuecatId?: string | null;
   entitlements?: {
     tier?: ('free' | 'pro' | 'lifetime') | null;
@@ -6172,6 +6185,7 @@ export interface PayloadJob {
           | 'ingestWanderwheelUtilities'
           | 'ingestWanderwheelLodging'
           | 'enrichWanderwheelTrip'
+          | 'advanceWanderwheelProgress'
           | 'schedulePublish';
         taskID: string;
         input?:
@@ -6222,6 +6236,7 @@ export interface PayloadJob {
         | 'ingestWanderwheelUtilities'
         | 'ingestWanderwheelLodging'
         | 'enrichWanderwheelTrip'
+        | 'advanceWanderwheelProgress'
         | 'schedulePublish'
       )
     | null;
@@ -6433,6 +6448,8 @@ export interface TripsSelect<T extends boolean = true> {
   body?: T;
   requestKey?: T;
   digest?: T;
+  createdOnPaidPlan?: T;
+  progressState?: T;
   inviteState?: T;
   planChat?: T;
   slug?: T;
@@ -8791,6 +8808,8 @@ export interface UsersSelect<T extends boolean = true> {
         id?: T;
       };
   roleNames?: T;
+  freeTripsCreated?: T;
+  freeTripReservation?: T;
   revenuecatId?: T;
   entitlements?:
     | T
@@ -11162,6 +11181,14 @@ export interface TaskEnrichWanderwheelTrip {
     dayId?: string | null;
     publishPlan?: boolean | null;
   };
+  output?: unknown;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskAdvanceWanderwheelProgress".
+ */
+export interface TaskAdvanceWanderwheelProgress {
+  input?: unknown;
   output?: unknown;
 }
 /**

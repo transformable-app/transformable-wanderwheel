@@ -40,6 +40,7 @@ import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { getConfiguredPublicSiteURL } from '@/utilities/getURL'
 import {
   FREE_MAX_TRIPS,
+  FREE_LIFETIME_TRIPS,
   isWanderwheelPaidUser,
   type UserEntitlements,
 } from '@/lib/wanderwheel/pricing'
@@ -250,12 +251,12 @@ async function handle(req: PayloadRequest, action: string) {
     }
     return {
       ...rest,
+      progressSettings: rest.progressSettings ?? s.defaultProgressSettings,
+      arrivedDayIds: rest.arrivedDayIds ?? [],
       id: t.id,
       slug,
       revision: t.revision,
-      myRole: id(t.creator) === uid
-          ? 'owner'
-          : t.members?.find((m) => id(m.user) === uid)?.role,
+      myRole: id(t.creator) === uid ? 'owner' : t.members?.find((m) => id(m.user) === uid)?.role,
       startDate: days[0].date,
       endDate: days.at(-1)!.date,
       destination: [days.at(-1)!.city, days.at(-1)!.region].join(', '),
@@ -459,22 +460,7 @@ async function handle(req: PayloadRequest, action: string) {
     const { clientId, autoPlan, ...raw } = s.tripCreate.parse(input)
     const body = s.details.parse(raw),
       key = request(clientId, autoPlan ? { ...body, autoPlan } : body)
-    if (!paidUser) {
-      const prior = await payload.find({
-        ...opts,
-        collection: 'trips',
-        where: { requestKey: { equals: key.requestKey }, creator: { equals: uid } },
-        limit: 1,
-      })
-      if (prior.docs[0] && prior.docs[0].digest !== key.digest) fail(409, 'CLIENT_ID_REUSED')
-      const owned = await payload.count({
-        collection: 'trips',
-        where: { creator: { equals: uid } },
-        overrideAccess: true,
-      })
-      if (owned.totalDocs >= FREE_MAX_TRIPS && !prior.docs[0]) fail(402, 'SUBSCRIPTION_REQUIRED')
-    }
-    const createdTrip = await once('trips', key, async () => {
+    const saveTrip = async () => {
       let finalBody = autoPlan ? await planRouteDetails(body, req.signal) : body
       if (!finalBody.route) {
         const fetched = await tryFetchDirectionsRoute(
@@ -495,7 +481,7 @@ async function handle(req: PayloadRequest, action: string) {
         .create({
           ...opts,
           collection: 'trips',
-          data: { revision: 1, creator: uid, body: finalBody, ...key },
+          data: { revision: 1, creator: uid, createdOnPaidPlan: paidUser, body: finalBody, ...key },
         })
         .then((created) => {
           void maybeQueueTripEnrichment(
@@ -506,6 +492,56 @@ async function handle(req: PayloadRequest, action: string) {
           )
           return created
         })
+    }
+    const createdTrip = await once('trips', key, async () => {
+      if (paidUser) return saveTrip()
+      const owned = async () =>
+        (
+          await payload.count({
+            collection: 'trips',
+            where: { creator: { equals: uid } },
+            overrideAccess: true,
+            req,
+          })
+        ).totalDocs >= FREE_MAX_TRIPS
+      if (await owned()) fail(402, 'SUBSCRIPTION_REQUIRED')
+
+      // Reserve before route planning, including on standalone Mongo. A crashed
+      // worker's lease expires, but its slot remains charged to prevent overuse.
+      const reservation = new Date(Date.now() + 15 * 60_000)
+      const result = await db.users.updateOne(
+        {
+          _id: uid,
+          $and: [
+            {
+              $or: [
+                { freeTripsCreated: { $exists: false } },
+                { freeTripsCreated: { $lt: FREE_LIFETIME_TRIPS } },
+              ],
+            },
+            { $or: [{ freeTripReservation: null }, { freeTripReservation: { $lte: new Date() } }] },
+          ],
+        },
+        { $inc: { freeTripsCreated: 1 }, $set: { freeTripReservation: reservation } },
+      )
+      if (!result.matchedCount) {
+        const account = await db.users.findById(uid, { freeTripsCreated: 1 })
+        if (account?.freeTripsCreated >= FREE_LIFETIME_TRIPS) fail(402, 'FREE_TRIP_LIMIT_REACHED')
+        fail(409, 'TRIP_CREATION_IN_PROGRESS')
+      }
+      let saved = false
+      try {
+        // Another request may have completed between the first check and reservation.
+        if (await owned()) fail(402, 'SUBSCRIPTION_REQUIRED')
+        const created = await saveTrip()
+        saved = true
+        return created
+      } finally {
+        await db.users.updateOne(
+          { _id: uid, freeTripReservation: reservation },
+          { $unset: { freeTripReservation: 1 }, ...(!saved && { $inc: { freeTripsCreated: -1 } }) },
+        )
+      }
     })
     if (autoPlan) {
       await publishTripPlan(req, createdTrip, s.details.parse(createdTrip.body).days, 'create')
@@ -591,6 +627,61 @@ async function handle(req: PayloadRequest, action: string) {
     data = s.details.parse(t.body)
   if (!info.myRole || t.id !== trip) fail()
   const canManage = info.myRole === 'owner' || info.myRole === 'editor'
+  if (action === 'progress') {
+    if (info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
+    const event = s.progressInput.parse(input)
+    const settings = data.progressSettings ?? s.defaultProgressSettings
+    if (settings.mode !== 'gps') fail(409, 'PROGRESS_MODE_MISMATCH')
+    const dbTrip = await db.trips.findById(trip, { progressState: 1 })
+    const state = (dbTrip?.progressState ?? { deviceId: null, sequence: 0, clientIds: [] }) as {
+      deviceId: string | null
+      sequence: number
+      clientIds: string[]
+    }
+    if (state.clientIds?.includes(event.clientId))
+      return json(await summary(await payload.findByID({ ...opts, collection: 'trips', id: trip })))
+    if (settings.paused) fail(409, 'PROGRESS_PAUSED')
+    if (data.status === 'completed' || data.status === 'archived') fail(409, 'TRIP_TERMINAL')
+    if (state.deviceId && state.deviceId !== event.deviceId) fail(409, 'DEVICE_MISMATCH')
+    if (event.sequence <= (state.sequence ?? 0)) fail(409, 'STALE_SEQUENCE')
+    if (data.progressUpdatedAt && Date.parse(event.observedAt) < Date.parse(data.progressUpdatedAt))
+      fail(409, 'STALE_UPDATE')
+    if (Date.parse(event.observedAt) > Date.now() + 5 * 60_000) fail(422, 'FUTURE_UPDATE')
+    if (event.arrivedDayId && !data.days.some((day) => day.id === event.arrivedDayId))
+      fail(422, 'INVALID_DAY')
+
+    const next = { ...data, progressSettings: settings }
+    if (settings.autoUpdateDistance) next.traveledDistanceM += event.distanceM
+    if (next.traveledDistanceM > 100_000_000) fail(422, 'INVALID_DISTANCE')
+    if (settings.autoDetectArrivals && event.arrivedDayId) {
+      next.arrivedDayIds = Array.from(new Set([...(next.arrivedDayIds ?? []), event.arrivedDayId]))
+    }
+    if (settings.autoAdvanceDay && event.arrivedDayId &&
+      data.days.findIndex(day => day.id === event.arrivedDayId) > data.days.findIndex(day => day.id === data.currentDayId))
+      next.currentDayId = event.arrivedDayId
+    if (
+      settings.autoUpdateStatus &&
+      (event.distanceM > 0 || Boolean(event.arrivedDayId)) &&
+      next.status === 'planned'
+    )
+      next.status = 'active'
+    const lastDayId = data.days.at(-1)!.id
+    if (settings.autoCompleteTrip && event.arrivedDayId === lastDayId) next.status = 'completed'
+    next.progressUpdatedAt = event.observedAt
+    const clientIds = [...(state.clientIds ?? []), event.clientId].slice(-128)
+    const result = await db.trips.updateOne(
+      { _id: trip, revision: expected(), creator: uid },
+      {
+        $set: {
+          body: next,
+          progressState: { deviceId: event.deviceId, sequence: event.sequence, clientIds },
+        },
+        $inc: { revision: 1 },
+      },
+    )
+    if (!result.matchedCount) fail(412, 'REVISION_CONFLICT')
+    return json(await summary(await payload.findByID({ ...opts, collection: 'trips', id: trip })))
+  }
   const managerFilter =
     info.myRole === 'owner'
       ? { creator: uid }
@@ -704,6 +795,14 @@ async function handle(req: PayloadRequest, action: string) {
             { session },
           )
           if (!updated.matchedCount) fail(412, 'REVISION_CONFLICT')
+        }
+        // Seed accounts whose existing free trip predates lifetime tracking.
+        if (collection === 'trips' && !paidUser && !t.createdOnPaidPlan) {
+          await db.users.updateOne(
+            { _id: uid, freeTripsCreated: { $exists: false } },
+            { $set: { freeTripsCreated: 1 } },
+            { session },
+          )
         }
         // Atomic compare-and-delete: stale clients cannot delete a newer entry.
         const result = await db[collection].deleteOne(
@@ -1104,6 +1203,7 @@ async function handle(req: PayloadRequest, action: string) {
       await conditional('trips', trip, expected(), { members }, { creator: uid })
     } else {
       const patch = s.tripPatch.parse(input)
+      if (patch.progressSettings && info.myRole !== 'owner') fail(403, 'OWNER_REQUIRED')
       let nextBody = s.details.parse({ ...data, ...patch })
       if (patch.originPoint && !patch.route) {
         const fetched = await tryFetchDirectionsRoute(
@@ -1117,7 +1217,19 @@ async function handle(req: PayloadRequest, action: string) {
           nextBody = s.details.parse(withoutRoute)
         }
       }
-      await conditional('trips', trip, expected(), { body: nextBody }, managerFilter)
+      const fields: Record<string, unknown> = { body: nextBody }
+      if (patch.progressSettings && data.progressSettings?.mode !== patch.progressSettings.mode) {
+        const progressState =
+          (await db.trips.findById(trip, { progressState: 1 }))?.progressState ?? {}
+        const state = progressState as Record<string, unknown>
+        fields.progressState = {
+          ...state,
+          deviceId: null,
+          sequence: 0,
+          clientIds: [],
+        }
+      }
+      await conditional('trips', trip, expected(), fields, managerFilter)
       void maybeQueueTripEnrichment(
         req,
         trip,
@@ -1155,8 +1267,7 @@ async function handle(req: PayloadRequest, action: string) {
             visitedAt?: string | null
             scheduledAt?: string
             startedAt?: string
-          }) =>
-            Date.parse(item.visitedAt ?? item.scheduledAt ?? item.startedAt ?? '') || 0
+          }) => Date.parse(item.visitedAt ?? item.scheduledAt ?? item.startedAt ?? '') || 0
           return instant(a) - instant(b) || a.id.localeCompare(b.id)
         })
       : timeline
@@ -1405,6 +1516,7 @@ const routes: [Endpoint['method'], string, string][] = [
   ['post', '/trips', 'create'],
   ['get', base, 'trip'],
   ['patch', base, 'edit'],
+  ['post', base + '/progress', 'progress'],
   ['delete', base, 'tripDelete'],
   ['put', base + '/members', 'members'],
   ['get', base + '/invites', 'inviteList'],

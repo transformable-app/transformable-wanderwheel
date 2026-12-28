@@ -24,6 +24,7 @@
     "expo-router": "~5.0.0",
     "expo-secure-store": "~14.2.3",
     "expo-status-bar": "~2.2.3",
+    "expo-task-manager": "~13.1.6",
     "lucide-react-native": "^0.475.0",
     "query-string": "^9.1.0",
     "react": "19.0.0",

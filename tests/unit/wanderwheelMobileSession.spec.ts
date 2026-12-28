@@ -216,6 +216,25 @@ describe('POST /mobile/v1/trips subscription gating', () => {
     expect(payload.create).not.toHaveBeenCalled()
   })
 
+  it('releases the reserved free slot when saving fails', async () => {
+    const payload = createPayloadMocks(0)
+    const updateOne = vi.fn(async () => ({ matchedCount: 1 }))
+    Object.assign(payload.db.collections, { users: { updateOne } })
+    payload.create.mockRejectedValueOnce(new Error('Write failed'))
+    const user = {
+      id: uid,
+      collection: 'users',
+      roleNames: ['Wanderwheel Follower'],
+    } as NonNullable<PayloadRequest['user']>
+    const response = await createTrip(tripReq(user, payload as never))
+    expect(response.status).toBe(500)
+    expect(updateOne).toHaveBeenCalledTimes(2)
+    expect(updateOne).toHaveBeenLastCalledWith(
+      { _id: uid, freeTripReservation: expect.any(Date) },
+      { $unset: { freeTripReservation: 1 }, $inc: { freeTripsCreated: -1 } },
+    )
+  })
+
   it('allows RevenueCat Pro followers past the free trip gate', async () => {
     const payload = createPayloadMocks(1)
     const user = {

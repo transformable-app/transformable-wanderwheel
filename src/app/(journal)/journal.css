@@ -1487,6 +1487,37 @@ body:has(.plan-chat) .journal {
 .trip-recap-heading p { margin: .4rem 0; }
 .trip-recap-heading .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: .75rem; }
 .trip-recap-map .atlas { min-height: 360px; }
+.trip-progress-meter {
+  width: min(100%, 28rem);
+  height: 7px;
+  margin: .65rem 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #29483a24;
+}
+.trip-progress-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #176b50;
+  transition: width .25s ease;
+}
+.progress-options {
+  display: grid;
+  gap: .45rem;
+  margin: .25rem 0;
+  padding: .75rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.progress-options legend { padding: 0 .25rem; font-weight: 700; }
+.progress-options .progress-option {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.progress-option input { accent-color: #176b50; }
+.progress-note { margin: -.35rem 0 .35rem; font-size: .85rem; opacity: .8; }
 .trip-recap-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));

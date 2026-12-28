@@ -8,6 +8,7 @@ import { ThemeProvider, useTheme } from '@/theme/ThemeProvider'
 import { TripProvider } from '@/lib/TripContext'
 import { BillingProvider } from '@/lib/BillingProvider'
 import { CarPlaySync } from '@/lib/CarPlaySync'
+import '@/lib/progressLocationTask'
 
 function RootShell() {
   const { mode, colors } = useTheme()

@@ -33,6 +33,7 @@ type Props = {
   pick: (i: number) => void
   origin: number[]
   route?: number[][]
+  progress?: number
 }
 const project = ([x, y]: number[], size: number) => [
   ((x + 180) / 360) * size,
@@ -53,6 +54,7 @@ export function JournalMap({
   pick,
   origin,
   route,
+  progress,
 }: Props) {
   const startOnRoute = demo ? index !== 1 : planned && index === 0
   const [mode, setMode] = useState<string>(initialMode ?? (startOnRoute ? 'route' : 'nearby'))
@@ -192,6 +194,22 @@ export function JournalMap({
     vanPoints = [...vanPoints.slice(0, end + 1), target]
   }
   const vanPath = vanPoints.map((point, i) => `${i ? 'L' : 'M'}${point.join(',')}`).join(' ')
+  const interpolateRoute = (path: number[][], amount: number | undefined) => {
+    if (amount === undefined || path.length < 2) return path
+    const lengths = path.slice(1).map((point, i) => Math.hypot(point[0] - path[i][0], point[1] - path[i][1]))
+    let remaining = Math.max(0, Math.min(1, amount)) * lengths.reduce((sum, length) => sum + length, 0)
+    const result = [path[0]]
+    for (let i = 0; i < lengths.length && remaining > 0; i++) {
+      const segmentLength = lengths[i]
+      if (remaining >= segmentLength) result.push(path[i + 1])
+      else if (segmentLength > 0) result.push(path[i].map((value, axis) => value + (path[i + 1][axis] - value) * remaining / segmentLength))
+      remaining -= segmentLength
+    }
+    return result
+  }
+  const progressedRoute = !local && progress !== undefined
+    ? interpolateRoute((route?.length ? route : points).map(point => project(point, size)), progress)
+    : []
   return (
     <div className="atlas" ref={containerRef}>
       <svg
@@ -274,8 +292,16 @@ export function JournalMap({
                   strokeLinejoin="round"
                 />
               )}
+          {progressedRoute.length > 1 && (
+            <polyline points={progressedRoute.map((p) => p.join(',')).join(' ')} fill="none" stroke="#176b50" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" opacity=".9" />
+          )}
         </g>
-        {vanPoints.length > 1 && (
+        {animateVan && progressedRoute.length > 0 && (
+          <g role="img" aria-label="Estimated route position" transform={`translate(${pos(progressedRoute[progressedRoute.length - 1]).join(' ')})`}>
+            <NV200 />
+          </g>
+        )}
+        {!progressedRoute.length && vanPoints.length > 1 && (
           <g className="route-van" role="img" aria-label="NV200 van route animation" pointerEvents="none">
             <title>NV200 · route preview</title>
             <g className="route-van-moving" key={vanPath}>
@@ -352,7 +378,7 @@ export function JournalMap({
         </button>
       </div>
       <div className="zoom">
-        {vanPoints.length > 1 && (
+        {!progressedRoute.length && vanPoints.length > 1 && (
           <button
             type="button"
             className="route-van-toggle"

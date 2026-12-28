@@ -1,4 +1,5 @@
 'use client'
+import { settingsFor } from '@/lib/wanderwheel/progressDefaults'
 import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react'
 import Link from 'next/link'
 import {
@@ -57,8 +58,7 @@ function approxDistKm(a: number[], b: number[]) {
   const dLon = toRad(b[0] - a[0])
   const lat1 = toRad(a[1])
   const lat2 = toRad(b[1])
-  const h =
-    Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
   return 2 * 6371 * Math.asin(Math.sqrt(h))
 }
 async function pages<T extends { docs: unknown[]; hasNextPage: boolean }>(
@@ -73,6 +73,40 @@ async function pages<T extends { docs: unknown[]; hasNextPage: boolean }>(
   return first
 }
 type Trip = Awaited<ReturnType<ReturnType<typeof api.trip>['read']>>
+const manualProgressSettings = settingsFor('manual')
+
+function ProgressFields({ initial }: { initial?: Trip['progressSettings'] }) {
+  const [mode, setMode] = useState(initial?.mode ?? 'manual')
+  const defaults = initial?.mode === mode ? initial : settingsFor(mode)
+  const gps = mode === 'gps'
+  const option = (name: Exclude<keyof typeof defaults, 'mode'>, label: string) => (
+    <label className="progress-option">
+      <input type="checkbox" name={name} defaultChecked={defaults[name]} /> {label}
+    </label>
+  )
+  return <>
+    <label>
+      Progress mode
+      <select name={initial ? 'mode' : 'progressMode'} value={mode}
+        onChange={event => setMode(event.target.value as typeof mode)}>
+        <option value="manual">Manual</option>
+        <option value="schedule">Schedule</option>
+        <option value="gps">GPS on mobile</option>
+      </select>
+    </label>
+    {mode !== 'manual' && <fieldset key={mode} className="progress-options">
+      <legend>Automatic progress</legend>
+      {option('autoAdvanceDay', 'Advance the current day')}
+      {option('autoUpdateDistance', gps ? 'Record driving distance' : 'Estimate mileage from completed days')}
+      {option('autoUpdateStatus', 'Start the trip automatically')}
+      {gps && option('autoDetectArrivals', 'Detect arrivals')}
+      {option('autoCompleteTrip', gps ? 'Complete on final arrival' : 'Complete after the last day')}
+      {gps && option('backgroundTracking', 'Allow background tracking on mobile')}
+      {initial && option('paused', 'Pause automatic updates')}
+      {gps && <p className="progress-note">Open the mobile app and allow location access. Live location sharing stays separate.</p>}
+    </fieldset>}
+  </>
+}
 type Item = {
   id: string
   name: string
@@ -208,8 +242,7 @@ export default function Journal({
   const effectiveDemo = rebaseDemoSnapshot(initialDemo ?? (bundledDemo as unknown as DemoSnapshot))
   const baseTrip: Trip = effectiveDemo.trip ?? sample
   const baseEntries: Item[] = (effectiveDemo.timeline as Item[] | undefined) ?? initial
-  const baseDiscoveries: Item[] | null =
-    (effectiveDemo.discoveries as Item[] | undefined) ?? null
+  const baseDiscoveries: Item[] | null = (effectiveDemo.discoveries as Item[] | undefined) ?? null
   const baseDays = baseTrip.planningDays ?? baseTrip.days
   const initialDayIdx = Math.max(
     0,
@@ -315,6 +348,7 @@ export default function Journal({
   }, [privatePage, checkingTrip, tripSlug])
   const canEdit = guest || trip.myRole === 'owner' || trip.myRole === 'editor'
   const canDelete = !guest && canEdit
+  const progressSettings = { ...manualProgressSettings, ...trip.progressSettings }
   const [inviteRole, setInviteRole] = useState<InviteRole>('viewer')
   const [pending, setPending] = useState<PendingInvite[]>([])
   useEffect(() => {
@@ -431,6 +465,10 @@ export default function Journal({
     try {
       await fn()
     } catch (e) {
+      if (e instanceof MobileError && e.code === 'FREE_TRIP_LIMIT_REACHED') {
+        report('You’ve used all five free trips. Upgrade on /pricing to plan unlimited trips.')
+        return
+      }
       report(
         e instanceof MobileError
           ? e.status === 402 || e.code === 'SUBSCRIPTION_REQUIRED'
@@ -469,7 +507,11 @@ export default function Journal({
         query.delete('trip')
         query.delete('email')
         const suffix = query.toString()
-        window.history.replaceState(null, '', window.location.pathname + (suffix ? '?' + suffix : ''))
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + (suffix ? '?' + suffix : ''),
+        )
       }
       const { docs, followerId } = await pages(api.trips)
       setFollowerId(followerId)
@@ -530,6 +572,21 @@ export default function Journal({
       <a href="/pricing">View pricing</a>
     ) : null
   useEffect(() => {
+    if (guest || !signed || panel || trip.status === 'archived') return
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const next = await api.trip(trip.id).read()
+        if (cancelled || next.revision <= trip.revision) return
+        if (next.currentDayId !== trip.currentDayId)
+          select(Math.max(0, next.days.findIndex(day => day.id === next.currentDayId)))
+        setTrip(next)
+      } catch { /* Keep the last saved journal visible while offline. */ }
+    }, 60_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [guest, signed, panel, trip.id, trip.revision, trip.currentDayId, trip.status])
+  useEffect(() => {
     try {
       const stored = localStorage.getItem(demoStorageKey)
       if (stored) save(JSON.parse(stored))
@@ -565,7 +622,10 @@ export default function Journal({
     const tripId = query.get('trip'),
       token = query.get('invite')
     if (tripId && token)
-      setAppInvite('wanderwheel://invite?' + new URLSearchParams({ trip: tripId, invite: token, server: location.origin }))
+      setAppInvite(
+        'wanderwheel://invite?' +
+          new URLSearchParams({ trip: tripId, invite: token, server: location.origin }),
+      )
     if (location.hash.startsWith('#setup=')) {
       invite.current = location.hash.slice(7)
       history.replaceState(null, '', location.pathname + location.search)
@@ -630,6 +690,14 @@ export default function Journal({
     !guest && firstVisit
       ? `Day ${index + 1} via ${firstVisit.name}`
       : trip.planningDays?.[index]?.label
+  const arrivedDayIds = trip.arrivedDayIds ?? []
+  const isArrived = arrivedDayIds.includes(day.id)
+  const currentProgressDay = Math.max(0, planningDays.findIndex((entry) => entry.id === trip.currentDayId))
+  const nextDay = planningDays.slice(currentProgressDay).find(entry => !arrivedDayIds.includes(entry.id))
+  const progressRatio =
+    trip.plannedDistanceM > 0
+      ? Math.max(0, Math.min(1, trip.traveledDistanceM / trip.plannedDistanceM))
+      : Math.min(1, (currentProgressDay + (arrivedDayIds.includes(trip.currentDayId) ? 1 : 0)) / planningDays.length)
   const logged = entries
     .filter((p) => p.kind === 'ride' || (p.status === 'logged' && p.kind !== 'trail'))
     .sort((a, b) => at(a).localeCompare(at(b)))
@@ -718,7 +786,12 @@ export default function Journal({
   const strip = (
     <div className="strip">
       {planningDays.map((d, i) => (
-        <button className={d.date === localToday ? 'is-today' : undefined} aria-pressed={i === index} key={d.id} onClick={() => visit(i)}>
+        <button
+          className={d.date === localToday ? 'is-today' : undefined}
+          aria-pressed={i === index}
+          key={d.id}
+          onClick={() => visit(i)}
+        >
           <small>{date(d.date, { weekday: 'short' })}</small>
           {+d.date.slice(-2)}
           {d.date === localToday && <em>Today</em>}
@@ -860,14 +933,29 @@ export default function Journal({
       return
     }
     if (panel === 'Trip progress') {
-      await api.trip(trip.id).edit(
-        {
-          currentDayId: get('dayId'),
-          traveledDistanceM: Math.round(+get('distance') * 1609.344),
-          status: get('status') as Trip['status'],
-        },
-        trip.revision,
-      )
+      const patch: Parameters<ReturnType<typeof api.trip>['edit']>[0] = {}
+      const dayId = get('dayId')
+      const traveledDistanceM = Math.round(+get('distance') * 1609.344)
+      const status = get('status') as Trip['status']
+      if (dayId !== trip.currentDayId) patch.currentDayId = dayId
+      if (get('distance') !== String(miles(trip.traveledDistanceM)) && traveledDistanceM !== trip.traveledDistanceM)
+        patch.traveledDistanceM = traveledDistanceM
+      if (status !== trip.status) patch.status = status
+      if (trip.myRole === 'owner') {
+        patch.progressSettings = {
+          mode: get('mode') as 'manual' | 'schedule' | 'gps',
+          autoAdvanceDay: f.get('autoAdvanceDay') === 'on',
+          autoUpdateDistance: f.get('autoUpdateDistance') === 'on',
+          autoUpdateStatus: f.get('autoUpdateStatus') === 'on',
+          autoDetectArrivals: f.get('autoDetectArrivals') === 'on',
+          autoCompleteTrip: f.get('autoCompleteTrip') === 'on',
+          backgroundTracking: f.get('backgroundTracking') === 'on',
+          paused: f.get('paused') === 'on',
+        }
+      }
+      if (Object.keys(patch).length) {
+        await api.trip(trip.id).edit(patch, trip.revision)
+      }
       await load(trip.id)
       return
     }
@@ -895,6 +983,16 @@ export default function Journal({
         plannedDistanceM: Math.round(+get('distance') * 1609.344),
         traveledDistanceM: 0,
         status: 'planned',
+        progressSettings: {
+          ...manualProgressSettings,
+          mode: (get('progressMode') || 'manual') as 'manual' | 'schedule' | 'gps',
+          autoAdvanceDay: f.get('autoAdvanceDay') === 'on',
+          autoUpdateDistance: f.get('autoUpdateDistance') === 'on',
+          autoUpdateStatus: f.get('autoUpdateStatus') === 'on',
+          autoDetectArrivals: f.get('autoDetectArrivals') === 'on',
+          autoCompleteTrip: f.get('autoCompleteTrip') === 'on',
+          backgroundTracking: f.get('backgroundTracking') === 'on',
+        },
         ...(plannedRoute && get('distance') ? { route: plannedRoute } : {}),
         days: Array.from({ length }, (_, i) => {
           const wp = waypoints[i]
@@ -1116,8 +1214,8 @@ export default function Journal({
             <div>
               <h2 id="free-trip-heading">Plan your first trip for free</h2>
               <p>
-                Create a free account to save one route, even on a multi-day trip.
-                No credit card required.
+                Create a free account to save one route, even on a multi-day trip. No credit card
+                required.
               </p>
             </div>
             {freeSignup}
@@ -1242,14 +1340,33 @@ export default function Journal({
                   )}
                 </h1>
                 <p>
-                  {Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles traveled
-                  ·{' '}
+                  {Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles{' '}
+                  {progressSettings.mode === 'schedule' && progressSettings.autoUpdateDistance
+                    ? 'estimated'
+                    : 'recorded'}
+                  {' · '}
                   {Math.max(
                     0,
                     Math.round(miles(trip.plannedDistanceM - trip.traveledDistanceM)),
                   ).toLocaleString('en-US')}{' '}
-                  to go
+                  to go ·{' '}
+                  {isArrived ? 'Arrived' : nextDay ? `Next: ${nextDay.city}` : 'Final destination'}
                 </p>
+                <div
+                  className="trip-progress-meter"
+                  role="progressbar"
+                  aria-label="Trip route progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(progressRatio * 100)}
+                >
+                  <span style={{ width: `${Math.round(progressRatio * 100)}%` }} />
+                </div>
+                {!guest && trip.myRole === 'owner' && (
+                  <Button size="sm" variant="outline" onClick={() => open('Trip progress')}>
+                    {progressSettings.paused ? 'Resume progress' : 'Progress settings'}
+                  </Button>
+                )}
               </div>
               <span>
                 <WeatherIcon />
@@ -1269,7 +1386,8 @@ export default function Journal({
                   key={trip.id + day.id}
                   demo={guest}
                   animateVan
-                  stopVanAtCurrentDay
+                  stopVanAtCurrentDay={guest || progressSettings.mode === 'manual'}
+                  progress={guest || progressSettings.mode === 'manual' ? undefined : progressRatio}
                   planned={trip.status === 'planned'}
                   days={planningDays}
                   destination={trip.planningDays ? trip.days.at(-1) : undefined}
@@ -1298,13 +1416,18 @@ export default function Journal({
                 <div className="trip-recap-heading">
                   <div>
                     <p className="eyebrow">
-                      {trip.status === 'completed' ? 'The journey, remembered' : 'Your journey at a glance'}
+                      {trip.status === 'completed'
+                        ? 'The journey, remembered'
+                        : 'Your journey at a glance'}
                     </p>
                     <h2 id="trip-recap-title">Trip overview</h2>
                     <p>
                       {trip.title} · {trip.days.length} days ·{' '}
-                      {Math.round(miles(trip.plannedDistanceM)).toLocaleString('en-US')} miles planned
-                      {' · '}{Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles traveled
+                      {Math.round(miles(trip.plannedDistanceM)).toLocaleString('en-US')} miles
+                      planned
+                      {' · '}
+                      {Math.round(miles(trip.traveledDistanceM)).toLocaleString('en-US')} miles
+                      traveled
                     </p>
                   </div>
                   <Button variant="outline" onClick={() => open('Logbook')}>
@@ -1317,6 +1440,7 @@ export default function Journal({
                     demo={false}
                     initialMode="route"
                     animateVan
+                    progress={guest || progressSettings.mode === 'manual' ? undefined : progressRatio}
                     overview={{
                       originName: trip.origin,
                       showSpot: (marker) => {
@@ -1325,7 +1449,11 @@ export default function Journal({
                         open('Route spot', {
                           id: start ? 'origin' : stop.id,
                           name: start ? trip.origin : stop.city,
-                          kind: start ? 'Starting point' : marker > planningDays.length ? 'Destination' : 'Day ' + marker,
+                          kind: start
+                            ? 'Starting point'
+                            : marker > planningDays.length
+                              ? 'Destination'
+                              : 'Day ' + marker,
                           dayId: start ? planningDays[0].id : stop.id,
                           point: start ? trip.originPoint : stop.center,
                           note: start ? trip.startDate : stop.date,
@@ -1337,11 +1465,13 @@ export default function Journal({
                     destination={trip.planningDays ? trip.days.at(-1) : undefined}
                     origin={trip.originPoint}
                     index={Math.max(0, trip.days.length - 1)}
-                    places={entries.filter((entry) => entry.point).map((entry) => ({
-                      name: entry.name,
-                      point: entry.point,
-                      kind: entry.kind,
-                    }))}
+                    places={entries
+                      .filter((entry) => entry.point)
+                      .map((entry) => ({
+                        name: entry.name,
+                        point: entry.point,
+                        kind: entry.kind,
+                      }))}
                     visit={visit}
                     pick={(i) => {
                       const located = entries.filter((entry) => entry.point)[i]
@@ -1351,17 +1481,23 @@ export default function Journal({
                   />
                 </div>
                 <div className="trip-recap-gallery">
-                  {entries.flatMap((entry) =>
-                    (entry.mediaIds ?? []).map((mediaId) => ({ entry, mediaId })),
-                  ).map(({ entry, mediaId }) => (
-                    <figure key={entry.id + '-' + mediaId}>
-                      <img src={'/api/media/' + encodeURIComponent(mediaId)} alt={entry.name} loading="lazy" />
-                      <figcaption>
-                        <strong>{entry.name}</strong>
-                        <span>{entry.note || entry.kind}</span>
-                      </figcaption>
-                    </figure>
-                  ))}
+                  {entries
+                    .flatMap((entry) =>
+                      (entry.mediaIds ?? []).map((mediaId) => ({ entry, mediaId })),
+                    )
+                    .map(({ entry, mediaId }) => (
+                      <figure key={entry.id + '-' + mediaId}>
+                        <img
+                          src={'/api/media/' + encodeURIComponent(mediaId)}
+                          alt={entry.name}
+                          loading="lazy"
+                        />
+                        <figcaption>
+                          <strong>{entry.name}</strong>
+                          <span>{entry.note || entry.kind}</span>
+                        </figcaption>
+                      </figure>
+                    ))}
                   {!entries.some((entry) => entry.mediaIds?.length) && (
                     <p className="trip-recap-empty">
                       {trip.status === 'completed'
@@ -1415,7 +1551,11 @@ export default function Journal({
               <p>Plan your route and keep a trip journal with your travel crew.</p>
             </div>
             <Button asChild>
-              <a href="https://transformable.app/wanderwheel" target="_blank" rel="noopener noreferrer">
+              <a
+                href="https://transformable.app/wanderwheel"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 Host with transformable.app
                 <ArrowUpRight size={18} aria-hidden="true" />
               </a>
@@ -1430,9 +1570,13 @@ export default function Journal({
         }}
       >
         <DialogContent className="sheet">
-          <DialogTitle>{panel === 'Details' || panel === 'Route spot' ? item?.name : panel}</DialogTitle>
+          <DialogTitle>
+            {panel === 'Details' || panel === 'Route spot' ? item?.name : panel}
+          </DialogTitle>
           <DialogDescription>
-            {panel === 'Route spot' ? trip.title : privatePage ? (
+            {panel === 'Route spot' ? (
+              trip.title
+            ) : privatePage ? (
               preview?.destination ? (
                 'Follow the trip to ' + preview.destination
               ) : (
@@ -1455,12 +1599,34 @@ export default function Journal({
           )}
           {panel === 'Route spot' && item && (
             <>
-              <p>{item.kind} · {item.note && date(item.note, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
-              {item.point && <p>{item.point[1].toFixed(4)}, {item.point[0].toFixed(4)}</p>}
+              <p>
+                {item.kind} ·{' '}
+                {item.note &&
+                  date(item.note, {
+                    weekday: 'long',
+                    month: 'long',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}
+              </p>
+              {item.point && (
+                <p>
+                  {item.point[1].toFixed(4)}, {item.point[0].toFixed(4)}
+                </p>
+              )}
               <div>
                 {entries.filter((entry) => entry.dayId === item.dayId).map((entry) => row(entry))}
               </div>
-              <Button onClick={() => visit(Math.max(0, trip.days.findIndex((d) => d.id === item.dayId)))}>
+              <Button
+                onClick={() =>
+                  visit(
+                    Math.max(
+                      0,
+                      trip.days.findIndex((d) => d.id === item.dayId),
+                    ),
+                  )
+                }
+              >
                 View day
               </Button>
             </>
@@ -1676,7 +1842,9 @@ export default function Journal({
                   )}
                 </>
               )}
-              <Button onClick={() => open('New trip')}>{followerId ? 'Plan my free trip' : 'New trip'}</Button>
+              <Button onClick={() => open('New trip')}>
+                {followerId ? 'Plan my free trip' : 'New trip'}
+              </Button>
               <Button
                 variant="ghost"
                 onClick={() =>
@@ -1719,7 +1887,9 @@ export default function Journal({
                     } catch (error) {
                       if (error instanceof MobileError) {
                         if (error.code === 'INVITE_EMAIL_UNAVAILABLE')
-                          throw Error('Email delivery is unavailable. Copy the invite email instead.')
+                          throw Error(
+                            'Email delivery is unavailable. Copy the invite email instead.',
+                          )
                         if (error.code === 'INVITE_EMAIL_FAILED')
                           throw Error('Could not send the invite. Try again or copy the email.')
                         if (error.status === 400) throw Error('Enter a valid email address.')
@@ -1733,9 +1903,18 @@ export default function Journal({
               >
                 <label>
                   Guest email
-                  <Input name="email" type="email" required maxLength={254} disabled={busy} placeholder="guest@example.com" />
+                  <Input
+                    name="email"
+                    type="email"
+                    required
+                    maxLength={254}
+                    disabled={busy}
+                    placeholder="guest@example.com"
+                  />
                 </label>
-                <Button type="submit" disabled={busy}>Send invite</Button>
+                <Button type="submit" disabled={busy}>
+                  Send invite
+                </Button>
               </form>
               <Button
                 type="button"
@@ -1858,6 +2037,7 @@ export default function Journal({
                       ))}
                     </select>
                   </label>
+                  {trip.myRole === 'owner' && <ProgressFields initial={progressSettings} />}
                 </>
               ) : panel === 'Set up your account' ? (
                 <label>
@@ -1880,7 +2060,11 @@ export default function Journal({
                       type="email"
                       name="email"
                       autoComplete="email"
-                      defaultValue={typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('email') ?? ''}
+                      defaultValue={
+                        typeof window === 'undefined'
+                          ? ''
+                          : (new URLSearchParams(window.location.search).get('email') ?? '')
+                      }
                       required
                     />
                   </label>
@@ -1954,9 +2138,17 @@ export default function Journal({
                         {label}
                         <Input
                           required={k !== 'distance'}
-                          onClick={k === 'distance' ? undefined : (event) => {
-                            try { event.currentTarget.showPicker?.() } catch { /* Native input remains usable. */ }
-                          }}
+                          onClick={
+                            k === 'distance'
+                              ? undefined
+                              : (event) => {
+                                  try {
+                                    event.currentTarget.showPicker?.()
+                                  } catch {
+                                    /* Native input remains usable. */
+                                  }
+                                }
+                          }
                           name={k}
                           type={k === 'distance' ? 'number' : 'date'}
                           min={k === 'distance' ? '0' : undefined}
@@ -1983,6 +2175,7 @@ export default function Journal({
                       )}
                     </div>
                   ))}
+                  <ProgressFields />
                   <small>
                     Optional daily waypoints start on day one. Remaining days use the destination.
                   </small>

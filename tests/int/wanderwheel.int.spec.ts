@@ -747,3 +747,77 @@ it.skipIf(!usesTestDatabase)(
   },
   30000,
 )
+
+it.skipIf(!usesTestDatabase)(
+  'counts five free creations across deletions and retries',
+  async () => {
+    const payload = await getPayload({ config })
+    const password = randomUUID()
+    const email = randomUUID() + '@example.com'
+    if (!(await payload.count({ collection: 'users' })).totalDocs) {
+      await payload.create({
+        collection: 'users',
+        data: { email: randomUUID() + '@example.com', password },
+      })
+    }
+    const signup = await register(
+      new Request('http://localhost:3000/api/wanderwheel/account', {
+        method: 'POST',
+        body: JSON.stringify({ plan: 'follower', email, password }),
+      }),
+    )
+    expect(signup.status).toBe(200)
+    const { token } = await payload.login({ collection: 'users', data: { email, password } })
+    const call = (clientId: string, remove = false) =>
+      handleEndpoints({
+        config,
+        request: new Request(
+          'http://localhost:3000/api/mobile/v1/trips' + (remove ? '/' + clientId : ''),
+          {
+            method: remove ? 'DELETE' : 'POST',
+            headers: {
+              authorization: 'JWT ' + token,
+              'content-type': 'application/json',
+              'if-match': '"1"',
+            },
+            body: remove
+              ? undefined
+              : JSON.stringify({
+                  clientId,
+                  title: 'Chicago',
+                  origin: 'Philadelphia',
+                  originPoint: [-75, 40],
+                  days: [
+                    {
+                      id: fixture.day.id,
+                      city: 'Chicago',
+                      region: 'IL',
+                      timeZone: 'America/Chicago',
+                      center: [-87.63, 41.89],
+                      date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+                    },
+                  ],
+                  currentDayId: fixture.day.id,
+                  plannedDistanceM: 100,
+                  traveledDistanceM: 0,
+                  status: 'planned',
+                }),
+          },
+        ),
+      })
+    for (let i = 0; i < 5; i++) {
+      const ids = [randomUUID(), randomUUID()]
+      const responses = await Promise.all(ids.map((id) => call(id)))
+      expect(responses.filter((r) => r.status === 201)).toHaveLength(1)
+      const winner = responses.findIndex((r) => r.status === 201)
+      const trip = await responses[winner].json()
+      expect((await (await call(ids[winner])).json()).id).toBe(trip.id)
+      expect((await call(randomUUID())).status).toBe(402)
+      expect((await call(trip.id, true)).status).toBe(204)
+    }
+    const blocked = await call(randomUUID())
+    expect(blocked.status).toBe(402)
+    expect((await blocked.json()).error.code).toBe('FREE_TRIP_LIMIT_REACHED')
+  },
+  30000,
+)

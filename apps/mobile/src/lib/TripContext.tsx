@@ -1,3 +1,5 @@
+import type { ProgressSettings } from '@web/lib/wanderwheel/schema'
+import { useProgressTracking } from './useProgressTracking'
 import { uuid } from 'expo-modules-core'
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { InviteRole, TripMember } from '@web/lib/wanderwheel/client'
@@ -33,7 +35,12 @@ export type TripDay = {
   label?: string
 }
 
+type ProgressTrip = Pick<Awaited<ReturnType<ReturnType<ReturnType<typeof createApiClient>['trip']>['read']>>,
+  'id' | 'revision' | 'days' | 'currentDayId' | 'status' | 'plannedDistanceM' | 'traveledDistanceM' |
+  'progressSettings' | 'progressUpdatedAt' | 'arrivedDayIds'>
+
 type CachedTripPayload = {
+  progress?: ProgressTrip
   tripId: string
   title: string
   origin: [number, number]
@@ -155,6 +162,7 @@ export type TripSummary = {
 }
 
 export type TripCreateInput = {
+  progressSettings?: ProgressSettings
   title: string
   origin: string
   originPoint: [number, number]
@@ -164,6 +172,7 @@ export type TripCreateInput = {
 }
 
 export type TripPatchInput = {
+  progressSettings?: ProgressSettings
   title?: string
   currentDayId?: string
   traveledDistanceM?: number
@@ -176,6 +185,10 @@ export type RidePatchInput = {
 }
 
 type TripContextValue = {
+  setRideActive: (active: boolean) => void
+  progress: ProgressTrip | null
+  tracking: boolean
+  trackingError: string | null
   tripId: string | null
   trips: TripSummary[]
   title: string
@@ -229,6 +242,8 @@ const TripContext = createContext<TripContextValue>({
   title: 'Coast to Coast',
   origin: [-75.17, 39.95],
   days: sampleDays,
+  setRideActive: () => {},
+  progress: null, tracking: false, trackingError: null,
   revision: 1,
   myRole: null,
   status: 'planned',
@@ -277,6 +292,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const cacheScope =
     session && serverOrigin && !isDemoMode ? `${serverOrigin}::${session.id}` : null
 
+  const [snapshot, setSnapshot] = useState<{ scope: string; trip: ProgressTrip } | null>(null)
   const [tripId, setTripId] = useState<string | null>(null)
   const [trips, setTrips] = useState<TripSummary[]>([])
   const [title, setTitle] = useState('Coast to Coast')
@@ -385,6 +401,12 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     void cacheStorage.get<CachedTripPayload>(cacheKeys.trip(cacheScope)).then(async (entry) => {
       if (cancelled || !entry?.value || tripIdRef.current) return
       const cached = entry.value
+      if (cached.progress) {
+        setSnapshot({scope: cacheScope, trip: cached.progress})
+        setStatus(cached.progress.status)
+        setPlannedDistanceM(cached.progress.plannedDistanceM)
+        setTraveledDistanceM(cached.progress.traveledDistanceM)
+      }
       setTripId(cached.tripId)
       setTitle(cached.title)
       setOrigin(cached.origin)
@@ -587,6 +609,12 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       const nextRoute = routeRes?.route?.coordinates
 
       if (tripIdRef.current !== targetId) return
+      const progress: ProgressTrip = {
+        id: first.id, revision: full.revision, days: fullDays, currentDayId: full.currentDayId,
+        status: full.status, plannedDistanceM: full.plannedDistanceM, traveledDistanceM: full.traveledDistanceM,
+        progressSettings: full.progressSettings, arrivedDayIds: full.arrivedDayIds, progressUpdatedAt: full.progressUpdatedAt,
+      }
+      setSnapshot({scope: cacheScope, trip: progress})
       setMembers(full.members)
       setTripId(first.id)
       setTitle(full.title)
@@ -607,6 +635,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       setLastSyncedAt(Date.now())
 
       await cacheStorage.set<CachedTripPayload>(cacheKeys.trip(cacheScope), {
+        progress,
         tripId: first.id,
         title: full.title,
         origin: full.originPoint,
@@ -991,6 +1020,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       const created = await getClient().create({
         clientId: uuid.v4(),
         autoPlan: true,
+        progressSettings: input.progressSettings,
         title: input.title,
         origin: input.origin,
         originPoint: input.originPoint,
@@ -1115,6 +1145,41 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove()
   }, [refresh, session, isDemoMode])
 
+  const progress = !isDemo && snapshot?.scope === cacheScope && snapshot.trip.id === tripId
+    ? snapshot.trip : null
+  const [rideActive, setRideActive] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const departure = progress?.days[0]
+  const waitingForStart = progress?.status === 'planned' && progress.progressSettings?.mode === 'gps'
+    && (!progress.progressSettings.autoUpdateStatus || !departure ||
+      new Intl.DateTimeFormat('sv-SE', {timeZone: departure.timeZone, year:'numeric', month:'2-digit', day:'2-digit'}).format(now) < departure.date)
+  useEffect(() => {
+    if (!waitingForStart) return
+    setNow(Date.now())
+    const clock = setInterval(() => setNow(Date.now()), 60000)
+    return () => clearInterval(clock)
+  }, [waitingForStart])
+  const {tracking, error: trackingError} = useProgressTracking({
+    tripId: myRole === 'owner' && !rideActive && !waitingForStart ? tripId : null,
+    trip: myRole === 'owner' && !rideActive && !waitingForStart ? progress : null,
+    origin: serverOrigin, token, cacheScope, refresh,
+  })
+
+  // Check for server-side changes without reloading the timeline on every poll.
+  useEffect(() => {
+    if (!progress || !serverOrigin || !token || !isReachable || progress.status === 'archived') return
+    const client = createApiClient(serverOrigin, async () => token)
+    let cancelled = false
+    const timer = setInterval(async () => {
+      if (AppState.currentState !== 'active') return
+      try {
+        const next = await client.trip(progress.id).read()
+        if (!cancelled && next.revision > progress.revision) await refresh()
+      } catch { /* Keep the cached journal available offline. */ }
+    }, 60000)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [progress, serverOrigin, token, isReachable, refresh])
+
   return (
     <TripContext.Provider
       value={{
@@ -1124,6 +1189,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         origin,
         days,
         route,
+        setRideActive, progress, tracking, trackingError,
         revision,
         myRole,
         status,

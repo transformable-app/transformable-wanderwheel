@@ -34,7 +34,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Wanderwheel uses your location to share live trip progress and find nearby stops."
+          "locationWhenInUsePermission": "Wanderwheel uses your location to track private trip progress and find nearby stops.",
+          "locationAlwaysAndWhenInUsePermission": "Wanderwheel uses your location to keep private trip progress updated while you travel.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       [

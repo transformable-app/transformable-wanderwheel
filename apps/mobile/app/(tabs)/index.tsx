@@ -16,6 +16,7 @@ import {
   CloudFog,
   CloudLightning,
   CloudRain,
+  Gauge,
   MapPin,
   Moon,
   Plus,
@@ -59,6 +60,7 @@ export default function TodayScreen() {
     timeline,
     plannedDistanceM,
     traveledDistanceM,
+    progress, tracking, trackingError, myRole,
     refresh,
     isSyncing,
     canEdit,
@@ -67,6 +69,15 @@ export default function TodayScreen() {
   const showCreateTrip = Boolean(
     session && token && !isDemoMode && !isDemo && !tripId && trips.length === 0,
   )
+  const settings = progress?.progressSettings
+  const automatic = settings && settings.mode !== 'manual'
+  const estimated = settings?.mode === 'schedule' && settings.autoUpdateDistance
+  const fraction = automatic && plannedDistanceM > 0 ? Math.min(1, traveledDistanceM / plannedDistanceM) : undefined
+  const progressIndex = days.findIndex(day => day.id === progress?.currentDayId)
+  const nextDay = days.slice(Math.max(0, progressIndex)).find(day => !progress?.arrivedDayIds?.includes(day.id))
+  const progressLabel = progress?.status === 'completed' ? 'Completed' : progress?.status === 'archived' ? 'Archived'
+    : settings?.paused ? 'Paused' : settings?.mode === 'schedule' ? 'Schedule'
+    : tracking ? 'GPS tracking' : myRole === 'owner' ? 'GPS idle' : 'GPS'
   const milesTraveled = Math.round(traveledDistanceM / 1609.344).toLocaleString('en-US')
   const milesToGo = Math.max(
     0,
@@ -149,13 +160,34 @@ export default function TodayScreen() {
         <View style={styles.mast}>
           <View style={styles.logoRow}>
             <WanderwheelMark size={36} />
-            <Text style={[styles.logoText, { color: colors.ink, fontFamily: fonts.display }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.logoText, { color: colors.ink, fontFamily: fonts.display }]}
+            >
               Wanderwheel
             </Text>
           </View>
-          <TouchableOpacity onPress={toggle} style={[styles.themeBtn, { borderColor: colors.rule }]}>
-            {mode === 'dark' ? <Sun size={18} color={colors.rust} /> : <Moon size={18} color={colors.dim} />}
-          </TouchableOpacity>
+          <View style={styles.mastActions}>
+            {canEdit && tripId && !isDemo && !isDemoMode && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Update progress"
+                onPress={() => setTripModal('trip-progress')}
+                style={[styles.themeBtn, { borderColor: colors.rule }]}
+              >
+                <Gauge size={18} color={colors.rust} />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onPress={toggle}
+              style={[styles.themeBtn, { borderColor: colors.rule }]}
+            >
+              {mode === 'dark' ? <Sun size={18} color={colors.rust} /> : <Moon size={18} color={colors.dim} />}
+            </TouchableOpacity>
+          </View>
         </View>
 
         <OfflineBanner />
@@ -201,8 +233,20 @@ export default function TodayScreen() {
               </Text>
             </View>
             <Text style={[styles.heroSub, { color: colors.dim, fontFamily: fonts.body }]}>
-              {milesTraveled} miles traveled · {milesToGo} to go
+              {milesTraveled} {estimated ? 'estimated miles' : 'miles traveled'} · {milesToGo} to go
             </Text>
+            {automatic && <>
+              <Text style={[styles.heroSub, {color: colors.ink, fontFamily: fonts.body}]}>
+                {progressLabel}{fraction != null ? ' · ' + Math.round(fraction * 100) + '%' : ''}
+                {progress?.progressUpdatedAt ? ' · Updated ' + new Date(progress.progressUpdatedAt).toLocaleString() : ''}
+              </Text>
+              {fraction != null && <View style={{height:5,backgroundColor:colors.rule,borderRadius:3,marginVertical:6}}>
+                <View style={{height:5,width:`${fraction*100}%`,backgroundColor:colors.ink,borderRadius:3}}/>
+              </View>}
+              {progress?.arrivedDayIds?.includes(currentDay.id) && <Text style={{color:colors.ink}}>Arrived · {currentDay.city}</Text>}
+              {nextDay && progress?.status !== 'completed' && progress?.status !== 'archived' && <Text style={{color:colors.dim}}>Next · {nextDay.label || nextDay.city}</Text>}
+              {trackingError && myRole === 'owner' && <Text accessibilityRole="alert" style={{color:colors.ink}}>{trackingError}</Text>}
+            </>}
           </View>
         </View>
 
@@ -262,6 +306,7 @@ export default function TodayScreen() {
             places={timeline}
             origin={origin}
             route={route}
+            progressFraction={fraction}
             onSelectDay={setDayIndex}
             onSelectPlace={(i) => {
               const item = timeline[i]
@@ -286,9 +331,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     height: 64,
   },
-  logoRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  logoRow: { flexShrink: 1, marginRight: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mastActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   weatherRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
-  logoText: { fontSize: 24, fontWeight: '700', letterSpacing: -0.9 },
+  logoText: { flexShrink: 1, fontSize: 24, fontWeight: '700', letterSpacing: -0.9 },
   themeBtn: {
     width: 38,
     height: 38,

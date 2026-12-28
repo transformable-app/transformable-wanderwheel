@@ -1,4 +1,5 @@
 export const FREE_MAX_TRIPS = 1
+export const FREE_LIFETIME_TRIPS = 5
 
 export type EntitlementTier = 'free' | 'pro' | 'lifetime'
 

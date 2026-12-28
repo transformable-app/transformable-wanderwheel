@@ -368,3 +368,19 @@ it('toggles radar over Nearby and reports missing scans', async () => {
     expect(view.container.querySelector('image[href*="exportImage"]')).toBeTruthy(),
   )
 })
+
+it('parks the automatic van at the filled route endpoint, including departure', () => {
+  const props = {
+    demo: false, initialMode: 'route' as const, animateVan: true,
+    days: [{city:'East',center:[10,0]}], index:0, origin:[0,0], route:[[0,0],[1,0],[10,0]],
+    places:[],visit:vi.fn(),pick:vi.fn(),
+  }
+  const view = render(createElement(JournalMap, {...props,progress:0}))
+  const marker = () => view.getByRole('img',{name:'Estimated route position'}).getAttribute('transform')
+  const start = marker()
+  expect(view.container.querySelector('animateMotion')).toBeNull()
+  view.rerender(createElement(JournalMap,{...props,progress:0.5}))
+  expect(marker()).not.toEqual(start)
+  const fill = view.container.querySelector('polyline[stroke="#176b50"]')
+  expect(fill?.getAttribute('points')?.split(' ')).toHaveLength(3)
+})

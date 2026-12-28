@@ -27,6 +27,27 @@ const day = z.strictObject({
   sceneKey: name.optional(),
 })
 const meters = z.int().min(0).max(100000000)
+export const progressSettings = z.strictObject({
+  mode: z.enum(['manual', 'schedule', 'gps']),
+  autoAdvanceDay: z.boolean(),
+  autoUpdateDistance: z.boolean(),
+  autoUpdateStatus: z.boolean(),
+  autoDetectArrivals: z.boolean(),
+  autoCompleteTrip: z.boolean(),
+  backgroundTracking: z.boolean(),
+  paused: z.boolean(),
+})
+export type ProgressSettings = z.infer<typeof progressSettings>
+export const defaultProgressSettings: ProgressSettings = {
+  mode: 'manual',
+  autoAdvanceDay: false,
+  autoUpdateDistance: false,
+  autoUpdateStatus: false,
+  autoDetectArrivals: false,
+  autoCompleteTrip: false,
+  backgroundTracking: false,
+  paused: false,
+}
 export const details = z
   .strictObject({
     title: name,
@@ -38,6 +59,12 @@ export const details = z
     plannedDistanceM: meters,
     traveledDistanceM: meters,
     status: z.enum(['planned', 'active', 'completed', 'archived']),
+    progressSettings: progressSettings.optional(),
+    arrivedDayIds: z
+      .array(z.string().regex(/^[\w-]{1,64}$/))
+      .max(365)
+      .optional(),
+    progressUpdatedAt: z.iso.datetime().optional(),
     route: line.optional(),
   })
   .refine(
@@ -46,20 +73,41 @@ export const details = z
       new Set(t.days.map((d) => d.id)).size === t.days.length &&
       t.days.every((d, i) => !i || d.date > t.days[i - 1].date),
   )
-export const tripPatch = z.strictObject(details.shape).omit({ days: true }).partial()
+export const tripPatch = z
+  .strictObject(details.shape)
+  .omit({ days: true, arrivedDayIds: true, progressUpdatedAt: true })
+  .partial()
 const clientId = z.uuid()
+const createDetailsShape = z.strictObject(details.shape).omit({
+  arrivedDayIds: true, progressUpdatedAt: true,
+}).shape
 export const tripCreate = z
   .strictObject({
     clientId,
     autoPlan: z.boolean().optional(),
-    ...details.shape,
+    ...createDetailsShape,
   })
   .refine((t) => t.days.every((d) => isCurrentOrFutureDate(d.date, d.timeZone)), {
     message: 'Trip days must be today or in the future',
   })
+export const progressInput = z.strictObject({
+  clientId: z.uuid(),
+  deviceId: z.uuid(),
+  sequence: z.int().positive().max(Number.MAX_SAFE_INTEGER),
+  distanceM: z.int().min(0).max(100000000),
+  observedAt: z.iso.datetime(),
+  arrivedDayId: z
+    .string()
+    .regex(/^[\w-]{1,64}$/)
+    .optional(),
+})
 const common = { name, dayId: name, note: z.string().max(4000).nullable().optional() }
 const instant = z.iso.datetime()
-const mediaIds = z.array(id).max(20).refine((ids) => new Set(ids).size === ids.length).optional()
+const mediaIds = z
+  .array(id)
+  .max(20)
+  .refine((ids) => new Set(ids).size === ids.length)
+  .optional()
 export const soundtrack = z.strictObject({
   title: z.string().trim().min(1).max(140),
   artist: z.string().trim().max(140).optional(),
@@ -142,7 +190,10 @@ export const fuelStopsInput = z.strictObject({
   reserveFraction: z.number().min(0.1).max(0.5).optional(),
   startingFuelFraction: z.number().min(0.15).max(1.0).optional(),
   energyMode: z.enum(['gas', 'ev', 'hybrid']).default('gas'),
-  connectorTypes: z.array(z.enum(['NACS', 'CCS', 'J1772'])).max(3).optional(),
+  connectorTypes: z
+    .array(z.enum(['NACS', 'CCS', 'J1772']))
+    .max(3)
+    .optional(),
 })
 
 export type FuelStopsInput = z.infer<typeof fuelStopsInput>
@@ -185,4 +236,3 @@ export const revenuecatWebhookInput = z.object({
     expiration_at_ms: z.number().nullable().optional(),
   }),
 })
-

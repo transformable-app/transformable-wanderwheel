@@ -13,6 +13,7 @@ import { ingestWanderwheelTrailsTask } from './ingestWanderwheelTrails'
 import { ingestWanderwheelUtilitiesTask } from './ingestWanderwheelUtilities'
 import { ingestWanderwheelLodgingTask } from './ingestWanderwheelLodging'
 import { enrichWanderwheelTripTask } from './enrichWanderwheelTrip'
+import { advanceWanderwheelProgressTask } from './advanceWanderwheelProgress'
 
 export const tasks = [
   syncBusinessProfilesTask,
@@ -29,4 +30,5 @@ export const tasks = [
   ingestWanderwheelUtilitiesTask,
   ingestWanderwheelLodgingTask,
   enrichWanderwheelTripTask,
+  advanceWanderwheelProgressTask,
 ]

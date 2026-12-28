@@ -1,3 +1,5 @@
+import { settingsFor } from '@web/lib/wanderwheel/progressDefaults'
+import { ProgressOptions } from './ProgressOptions'
 import { TripCalendar } from './TripCalendar'
 import { buildTripDays, plannedDistanceMeters } from '@/lib/buildTripDays'
 import { useServer } from '@/config/ServerProvider'
@@ -63,6 +65,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
     dayIndex,
     status,
     traveledDistanceM,
+    progress,
     geocode,
     createTrip,
     updateTrip,
@@ -99,6 +102,9 @@ export function TripManagementModals({ modal, onClose }: Props) {
   const [calendar, setCalendar] = useState<'start' | 'end' | null>(null)
   const [routeDetails, setRouteDetails] = useState('')
 
+  const [options, setOptions] = useState(() => settingsFor('manual'))
+  const initial = React.useRef({title, status, day: '', miles: ''})
+  const opened = React.useRef<typeof modal>(null)
   // Trip progress state
   const [editTitle, setEditTitle] = useState(title)
   const [editStatus, setEditStatus] = useState<TripStatus>(status)
@@ -146,11 +152,14 @@ export function TripManagementModals({ modal, onClose }: Props) {
   const [inviteEmail, setInviteEmail] = useState('')
 
   useEffect(() => {
+    if (opened.current === modal) return
+    opened.current = modal
     if (!modal) return
     setError(null)
     setNeedsUpgrade(false)
     setFeedback(null)
     if (modal === 'new-trip') {
+      setOptions(settingsFor('manual'))
       const start = todayIso()
       setOriginQuery('')
       setOriginPlace(null)
@@ -166,12 +175,16 @@ export function TripManagementModals({ modal, onClose }: Props) {
     } else if (modal === 'trip-progress') {
       setEditTitle(title)
       setEditStatus(status)
-      setEditDayId(days[dayIndex]?.id ?? days[0]?.id ?? '')
-      setEditTraveledMiles(String(Math.round(traveledDistanceM / 1609.344)))
+      const day = progress?.currentDayId ?? days[dayIndex]?.id ?? days[0]?.id ?? ''
+      const miles = String(Number((traveledDistanceM / 1609.344).toFixed(2)))
+      initial.current = {title,status,day,miles}
+      setOptions(progress?.progressSettings ?? settingsFor('manual'))
+      setEditDayId(day)
+      setEditTraveledMiles(miles)
     } else if (modal === 'trip-access') {
       setInviteEmail('')
     }
-  }, [modal, title, status, days, dayIndex, traveledDistanceM])
+  }, [modal, title, status, days, dayIndex, traveledDistanceM, progress])
 
   if (!modal) return null
 
@@ -239,6 +252,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
     setNeedsUpgrade(false)
     try {
       await createTrip({
+        progressSettings: options,
         title: tripTitle,
         origin: originPlace.name.slice(0, 100),
         originPoint: originPlace.point,
@@ -253,7 +267,9 @@ export function TripManagementModals({ modal, onClose }: Props) {
         (cause.status === 402 || cause.code === 'SUBSCRIPTION_REQUIRED')
       ) {
         setError(
-          'Your free account includes one trip. Upgrade to Wanderwheel Pro for unlimited trips.',
+          cause.code === 'FREE_TRIP_LIMIT_REACHED'
+            ? 'You have used all five free trips. Deleting a trip will not reset your free trip limit. Upgrade to Wanderwheel Pro for unlimited trips.'
+            : 'Your free account includes one trip. Upgrade to Wanderwheel Pro for unlimited trips.',
         )
         setNeedsUpgrade(true)
       } else {
@@ -280,10 +296,11 @@ export function TripManagementModals({ modal, onClose }: Props) {
     setError(null)
     try {
       await updateTrip({
-        title: trimmedTitle,
-        status: editStatus,
-        currentDayId: editDayId || undefined,
-        traveledDistanceM: Math.round(miles * 1609.344),
+        ...(trimmedTitle !== initial.current.title && {title: trimmedTitle}),
+        ...(editStatus !== initial.current.status && {status: editStatus}),
+        ...(editDayId !== initial.current.day && {currentDayId: editDayId}),
+        ...(editTraveledMiles !== initial.current.miles && {traveledDistanceM: Math.round(miles * 1609.344)}),
+        ...(myRole === 'owner' && {progressSettings: options}),
       })
       onClose()
     } catch (cause) {
@@ -695,6 +712,10 @@ export function TripManagementModals({ modal, onClose }: Props) {
                   onChangeText={setEditTraveledMiles}
                 />
               </>
+            )}
+
+            {(modal === 'new-trip' || (modal === 'trip-progress' && myRole === 'owner')) && (
+              <ProgressOptions value={options} onChange={setOptions} />
             )}
 
             {modal === 'trip-access' && myRole === 'owner' && (

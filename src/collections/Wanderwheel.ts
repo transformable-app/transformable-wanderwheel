@@ -32,12 +32,7 @@ const assignTripKeys: CollectionBeforeValidateHook = ({ data, operation, origina
   return data
 }
 
-const validateTripDates: CollectionBeforeValidateHook = ({
-  data,
-  operation,
-  originalDoc,
-  req,
-}) => {
+const validateTripDates: CollectionBeforeValidateHook = ({ data, operation, originalDoc, req }) => {
   if (req.context.wanderwheel === true) return data
   const days = (data?.body as { days?: Array<{ id?: string; date?: string; timeZone?: string }> })
     ?.days
@@ -182,6 +177,13 @@ export const wanderwheelCollections: CollectionConfig[] = [
     'trips',
     [
       ...key,
+      { name: 'createdOnPaidPlan', type: 'checkbox', admin: { hidden: true } },
+      {
+        name: 'progressState',
+        type: 'json',
+        admin: { hidden: true },
+        access: { read: () => false, create: () => false, update: () => false },
+      },
       {
         name: 'inviteState',
         type: 'json',

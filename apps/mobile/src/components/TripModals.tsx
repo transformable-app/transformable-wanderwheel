@@ -97,6 +97,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
     deleteRide,
     geocode,
     uploadMedia,
+    setRideActive,
   } = useTrip()
 
   const currentDay = days[dayIndex] ?? days[0]
@@ -120,6 +121,12 @@ export function TripModals({ modal, onChangeModal }: Props) {
   const [timerStart, setTimerStart] = useState<number | undefined>(undefined)
   const [seconds, setSeconds] = useState(0)
   const [reviewTimer, setReviewTimer] = useState(false)
+
+  useEffect(() => {
+    if (!timerStart) return
+    setRideActive(true)
+    return () => setRideActive(false)
+  }, [timerStart, setRideActive])
 
   useEffect(() => {
     if (!timerStart) return

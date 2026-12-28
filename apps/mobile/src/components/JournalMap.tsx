@@ -1,3 +1,4 @@
+import { progressRoute } from '@/lib/progressRoute'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps'
@@ -15,6 +16,7 @@ type Props = {
   places: Place[]
   origin: number[]
   route?: number[][]
+  progressFraction?: number
   animateVan?: boolean
   liveCoords?: [number, number] | null
   onSelectDay?: (i: number) => void
@@ -100,6 +102,7 @@ export function JournalMap({
   places,
   origin,
   route,
+  progressFraction,
   animateVan = true,
   liveCoords: externalLiveCoords,
   onSelectDay,
@@ -199,6 +202,8 @@ export function JournalMap({
     return pts.map(([longitude, latitude]) => ({ latitude, longitude }))
   }, [days, origin, route])
 
+  const traveled = useMemo(() => progressFraction == null ? [] : progressRoute(routeCoords, progressFraction), [routeCoords, progressFraction])
+  const progressPoint = traveled.at(-1)
   const focusCoord = useMemo(() => {
     const c = days[index]?.center ?? origin
     return {
@@ -259,10 +264,19 @@ export function JournalMap({
         {mode === 'route' && routeCoords.length > 1 && (
           <Polyline
             coordinates={routeCoords}
-            strokeColor="#ac4023"
+            strokeColor={progressPoint ? '#928e83' : '#ac4023'}
             strokeWidth={3.5}
             lineDashPattern={route ? undefined : [5, 6]}
           />
+        )}
+
+        {mode === 'route' && traveled.length > 1 && (
+          <Polyline coordinates={traveled} strokeColor="#ac4023" strokeWidth={4} />
+        )}
+        {mode === 'route' && !activeLiveCoord && progressPoint && (
+          <Marker coordinate={progressPoint} anchor={{x:0.5,y:0.5}} title="Estimated route position">
+            <NV200RoofMarker angle={-heading} />
+          </Marker>
         )}
 
         {mode === 'route' &&
@@ -318,7 +332,7 @@ export function JournalMap({
           </Marker>
         ) : (
           mode === 'route' &&
-          animateVan && <MovingVan coords={routeCoords} heading={heading} paused={vanPaused} />
+          !progressPoint && animateVan && <MovingVan coords={routeCoords} heading={heading} paused={vanPaused} />
         )}
       </MapView>
 
@@ -372,7 +386,7 @@ export function JournalMap({
           <LocateFixed size={16} color={liveVan ? '#ffffff' : colors.ink} />
         </TouchableOpacity>
 
-        {mode === 'route' && animateVan && !activeLiveCoord && (
+        {mode === 'route' && !progressPoint && animateVan && !activeLiveCoord && (
           <TouchableOpacity
             onPress={() => setVanPaused((p) => !p)}
             accessibilityLabel={vanPaused ? 'Play van animation' : 'Pause van animation'}

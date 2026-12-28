@@ -207,6 +207,18 @@ export const Users: CollectionConfig = {
       },
     },
     {
+      name: 'freeTripsCreated',
+      type: 'number',
+      admin: { hidden: true },
+      access: { create: () => false, update: () => false, read: () => false },
+    },
+    {
+      name: 'freeTripReservation',
+      type: 'date',
+      admin: { hidden: true },
+      access: { create: () => false, update: () => false, read: () => false },
+    },
+    {
       name: 'revenuecatId',
       type: 'text',
       index: true,
