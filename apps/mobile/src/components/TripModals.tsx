@@ -232,6 +232,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
       quality: 0.85,
     })
     if (!res.canceled && res.assets.length > 0) {

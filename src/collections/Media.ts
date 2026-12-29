@@ -1,4 +1,4 @@
-import type { CollectionConfig } from 'payload'
+import { APIError, type CollectionConfig } from 'payload'
 
 import {
   FixedToolbarFeature,
@@ -26,18 +26,26 @@ export const Media: CollectionConfig = {
   access: {
     admin: adminAuthenticatedAndNotPostsManager,
     create: async (args) => {
-      const { user, file } = args.req
-      if (!userHasCustomerRole(user)) return authenticated(args)
-
-      // Journal photos use the same public media endpoint as CMS uploads.
-      // Verify the bytes because the client controls the MIME type and filename.
-      if (!file?.data?.length) return false
-      try {
-        const { format } = await sharp(file.data).metadata()
-        return ['jpeg', 'png', 'webp', 'heif', 'gif', 'avif'].includes(format)
-      } catch {
+      const { user, file, method, routeParams } = args.req
+      // Permission probes must return a boolean without throwing upload errors.
+      const deny = (status: number, message: string) => {
+        if (method === 'POST' && routeParams?.collection === 'media') {
+          throw new APIError(message, status)
+        }
         return false
       }
+      if (!user) return deny(401, 'Sign in again to upload photos.')
+      if (!userHasCustomerRole(user)) return authenticated(args)
+      if (!file?.data?.length) return deny(400, 'No photo was received. Select the photo again.')
+
+      // Verify the bytes independently of the client-provided filename and MIME type.
+      try {
+        const { format } = await sharp(file.data).metadata()
+        if (['jpeg', 'png', 'webp', 'heif', 'gif', 'avif'].includes(format)) return true
+      } catch {
+        return deny(422, 'The server could not read this photo. Try a JPEG or PNG.')
+      }
+      return deny(415, 'Unsupported photo format. Try a JPEG or PNG.')
     },
     delete: authenticated,
     read: anyone,
