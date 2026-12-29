@@ -12,7 +12,6 @@ import { fonts } from '@/theme/tokens'
 type Place = { name: string; point?: number[]; kind: string }
 
 type Props = {
-  itinerary?: boolean
   days: { city: string; center: number[] }[]
   index: number
   places: Place[]
@@ -99,7 +98,6 @@ function MovingVan({
 }
 
 export function JournalMap({
-  itinerary = false,
   days,
   index,
   places,
@@ -228,8 +226,14 @@ export function JournalMap({
     }
   }, [days, index, mode, origin])
 
-  const nativeMapKey = itinerary && Platform.OS === 'ios'
-    ? itineraryMapKey(mode, index, places, radar, Boolean(activeLiveCoord))
+  const nativeMapKey = Platform.OS === 'ios'
+    ? itineraryMapKey(mode, index, places, radar, Boolean(activeLiveCoord), {
+        dayMarkerKeys: days.map((day, dayIndex) => day.city + dayIndex),
+        routePolyline: mode === 'route' && routeCoords.length > 1,
+        progressPolyline: mode === 'route' && traveled.length > 1,
+        progressMarker: mode === 'route' && !activeLiveCoord && Boolean(progressPoint),
+        vanMarker: Boolean(activeLiveCoord) || (mode === 'route' && !progressPoint && animateVan),
+      })
     : undefined
 
   const focusMap = React.useCallback(() => {
@@ -261,7 +265,7 @@ export function JournalMap({
     <View style={[styles.atlas, { backgroundColor: colors.atlasBg }]}>
       <MapView
         key={nativeMapKey}
-        onMapReady={nativeMapKey ? focusMap : undefined}
+        {...(nativeMapKey ? { onMapReady: focusMap } : {})}
         ref={mapRef}
         style={StyleSheet.absoluteFill}
         initialRegion={focusCoord}

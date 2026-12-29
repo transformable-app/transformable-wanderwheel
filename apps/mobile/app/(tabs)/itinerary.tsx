@@ -107,7 +107,6 @@ export default function ItineraryScreen() {
 
         <View style={styles.mapWrap}>
           <JournalMap
-            itinerary
             days={days}
             index={previewIndex ?? dayIndex}
             places={previewIndex == null ? timeline : previewPlaces}

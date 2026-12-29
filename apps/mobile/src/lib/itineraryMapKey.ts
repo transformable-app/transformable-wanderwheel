@@ -6,6 +6,13 @@ export function itineraryMapKey(
   places: { name: string; kind: string; point?: number[] }[],
   radar: boolean,
   live: boolean,
+  routeStructure?: {
+    dayMarkerKeys: string[]
+    routePolyline: boolean
+    progressPolyline: boolean
+    progressMarker: boolean
+    vanMarker: boolean
+  },
 ) {
   return JSON.stringify([
     mode,
@@ -13,5 +20,14 @@ export function itineraryMapKey(
     live,
     mode === 'nearby' ? index : null,
     mode === 'nearby' ? places.map(({ name, kind, point }) => [name, kind, point]) : null,
+    mode === 'route' && routeStructure
+      ? [
+          routeStructure.dayMarkerKeys,
+          routeStructure.routePolyline,
+          routeStructure.progressPolyline,
+          routeStructure.progressMarker,
+          routeStructure.vanMarker,
+        ]
+      : null,
   ])
 }
