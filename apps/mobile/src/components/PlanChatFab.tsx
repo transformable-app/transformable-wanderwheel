@@ -21,12 +21,14 @@ import { useServer } from '@/config/ServerProvider'
 import { createApiClient } from '@/lib/api'
 import { useTrip } from '@/lib/TripContext'
 import { useTheme } from '@/theme/ThemeProvider'
+import { useMotion } from '@/theme/MotionProvider'
 import { fonts } from '@/theme/tokens'
 
 export function PlanChatFab() {
   const insets = useSafeAreaInsets()
   const segments = useSegments()
   const { colors } = useTheme()
+  const { animationsDisabled } = useMotion()
   const { session, token, isDemoMode } = useSession()
   const { origin } = useServer()
   const { tripId, revision, myRole, routeDetails, refresh } = useTrip()
@@ -89,10 +91,10 @@ export function PlanChatFab() {
   useEffect(() => {
     if (!open || tab !== 'chat') return
     const timer = setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true })
+      scrollRef.current?.scrollToEnd({ animated: !animationsDisabled })
     }, 60)
     return () => clearTimeout(timer)
-  }, [open, tab, versions.length, answers.length, busy])
+  }, [open, tab, versions.length, answers.length, busy, animationsDisabled])
 
   if (!visible) return null
 
@@ -172,7 +174,7 @@ export function PlanChatFab() {
 
       <Modal
         visible={open}
-        animationType="slide"
+        animationType={animationsDisabled ? 'none' : 'slide'}
         transparent
         onRequestClose={() => !busy && setOpen(false)}
       >

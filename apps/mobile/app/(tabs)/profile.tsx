@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Linking,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -34,6 +36,7 @@ import {
   type TripManagementModalKind,
 } from '@/components/TripManagementModals'
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider'
+import { useMotion } from '@/theme/MotionProvider'
 import { fonts } from '@/theme/tokens'
 
 const THEME_OPTIONS: ThemePreference[] = ['system', 'light', 'dark']
@@ -63,6 +66,7 @@ function deleteErrorMessage(cause: unknown): string {
 
 export default function ProfileScreen() {
   const { colors, preference, setPreference } = useTheme()
+  const { animationsDisabled, systemReduceMotion, setAnimationsDisabled } = useMotion()
   const { session, token, isDemoMode, signOut, exitDemoMode } = useSession()
   const { origin, config } = useServer()
   const {
@@ -401,6 +405,30 @@ export default function ProfileScreen() {
             )
           })}
         </View>
+        <View
+          style={[
+            styles.card,
+            styles.settingRow,
+            { backgroundColor: colors.surface, borderColor: colors.rule },
+          ]}
+        >
+          <View style={styles.settingText}>
+            <Text style={[styles.tripTitle, { color: colors.ink, fontFamily: fonts.body }]}>
+              Disable animations
+            </Text>
+            <Text style={[styles.settingHint, { color: colors.dim, fontFamily: fonts.body }]}>
+              {systemReduceMotion
+                ? 'Your device’s Reduce Motion setting already keeps illustrations still. Turn this on to also skip screen, scrolling and map transitions.'
+                : 'Keeps illustrations and the map van still, and skips screen, scrolling and map transitions.'}
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Disable animations"
+            value={animationsDisabled}
+            onValueChange={setAnimationsDisabled}
+            trackColor={{ true: colors.selected }}
+          />
+        </View>
 
         <Text style={[styles.sectionLabel, { color: colors.rust, fontFamily: fonts.body }]}>
           TRIP SYNC
@@ -720,6 +748,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   themeChipText: { fontSize: 14, fontWeight: '700' },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingEnd: Platform.OS === 'ios' ? 32 : 16,
+  },
+  settingText: { flex: 1, gap: 4 },
+  settingHint: { fontSize: 13, lineHeight: 18 },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',

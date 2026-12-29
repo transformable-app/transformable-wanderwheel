@@ -1,13 +1,14 @@
 import React, { useEffect } from 'react'
-import { AccessibilityInfo } from 'react-native'
 import Svg, { Circle, G, Path } from 'react-native-svg'
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedProps,
   useSharedValue,
   withRepeat,
   withTiming,
 } from 'react-native-reanimated'
+import { useMotion } from '@/theme/MotionProvider'
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle)
 
@@ -52,22 +53,21 @@ export function WanderwheelMark({
   route = '#fff7dc',
   accent = '#ffd166',
 }: Props) {
+  const { reduceMotion, motionReady } = useMotion()
   const progress = useSharedValue(0)
 
   useEffect(() => {
-    let active = true
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!active || reduce) return
-      progress.value = withRepeat(
-        withTiming(1, { duration: 24000, easing: Easing.inOut(Easing.ease) }),
-        -1,
-        false,
-      )
-    })
+    if (!motionReady || reduceMotion) return
+    progress.value = withRepeat(
+      withTiming(1, { duration: 24000, easing: Easing.inOut(Easing.ease) }),
+      -1,
+      false,
+    )
     return () => {
-      active = false
+      cancelAnimation(progress)
+      progress.value = 0
     }
-  }, [progress])
+  }, [motionReady, progress, reduceMotion])
 
   const animatedProps = useAnimatedProps(() => {
     const pt = pointOnRoute(progress.value)

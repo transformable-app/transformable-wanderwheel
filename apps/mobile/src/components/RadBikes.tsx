@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
-import { AccessibilityInfo } from 'react-native'
 import Svg, { Circle, Ellipse, G, Path } from 'react-native-svg'
 import Animated, {
+  cancelAnimation,
   Easing,
   interpolate,
   SharedValue,
@@ -11,6 +11,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated'
+import { useMotion } from '@/theme/MotionProvider'
 
 const AnimatedG = Animated.createAnimatedComponent(G<{ matrix?: number[] }>)
 
@@ -75,6 +76,7 @@ function Bike({ runner, spokesDeg }: { runner: boolean; spokesDeg: SharedValue<n
 }
 
 function AnimatedBike({ runner, foreground }: { runner: boolean; foreground: boolean }) {
+  const { reduceMotion, motionReady } = useMotion()
   const parkX = runner ? 320 : 285
   const parkY = runner ? 230 : 215
   const reverseDeg = runner ? -716 : -614
@@ -88,64 +90,67 @@ function AnimatedBike({ runner, foreground }: { runner: boolean; foreground: boo
   const spokesDeg = useSharedValue(0)
 
   useEffect(() => {
-    let active = true
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!active) return
-      if (reduce) {
-        if (foreground) {
-          parkProgress.value = 1
-          parkVisible.value = 1
-          spokesDeg.value = parkDeg
-        }
-        return
+    if (!motionReady) return
+    const reset = () => {
+      for (const value of [exitProgress, parkProgress, exitVisible, parkVisible, spokesDeg]) {
+        cancelAnimation(value)
+        value.value = 0
       }
-
-      if (!foreground) {
-        exitVisible.value = withDelay(
-          delay,
-          withSequence(
-            withTiming(1, { duration: 1 }),
-            withDelay(2598, withTiming(0, { duration: 1 })),
-          ),
-        )
-        exitProgress.value = withDelay(
-          delay,
-          withTiming(1, { duration: 2600, easing: Easing.linear }),
-        )
-      } else {
-        parkVisible.value = withDelay(delay + 2600, withTiming(1, { duration: 1 }))
-        parkProgress.value = withDelay(
-          delay + 2600,
-          withSequence(
-            withTiming(0.1, { duration: 300, easing: Easing.out(Easing.ease) }),
-            withTiming(0.21, { duration: 330, easing: Easing.in(Easing.ease) }),
-            withTiming(1, { duration: 2370, easing: Easing.out(Easing.ease) }),
-          ),
-        )
+    }
+    if (reduceMotion) {
+      if (foreground) {
+        parkProgress.value = 1
+        parkVisible.value = 1
+        spokesDeg.value = parkDeg
       }
+      return reset
+    }
 
-      spokesDeg.value = withDelay(
+    if (!foreground) {
+      exitVisible.value = withDelay(
         delay,
         withSequence(
-          withTiming(0, { duration: 702, easing: Easing.linear }),
-          withTiming(reverseDeg * 0.936, { duration: 1898, easing: Easing.linear }),
-          withTiming(reverseDeg, { duration: 300, easing: Easing.out(Easing.ease) }),
-          withTiming(reverseDeg * 0.91, { duration: 330, easing: Easing.in(Easing.ease) }),
-          withTiming(parkDeg, { duration: 2370, easing: Easing.out(Easing.ease) }),
+          withTiming(1, { duration: 1 }),
+          withDelay(2598, withTiming(0, { duration: 1 })),
         ),
       )
-    })
-    return () => {
-      active = false
+      exitProgress.value = withDelay(
+        delay,
+        withTiming(1, { duration: 2600, easing: Easing.linear }),
+      )
+    } else {
+      parkVisible.value = withDelay(delay + 2600, withTiming(1, { duration: 1 }))
+      parkProgress.value = withDelay(
+        delay + 2600,
+        withSequence(
+          withTiming(0.1, { duration: 300, easing: Easing.out(Easing.ease) }),
+          withTiming(0.21, { duration: 330, easing: Easing.in(Easing.ease) }),
+          withTiming(1, { duration: 2370, easing: Easing.out(Easing.ease) }),
+        ),
+      )
     }
+
+    spokesDeg.value = withDelay(
+      delay,
+      withSequence(
+        withTiming(0, { duration: 702, easing: Easing.linear }),
+        withTiming(reverseDeg * 0.936, { duration: 1898, easing: Easing.linear }),
+        withTiming(reverseDeg, { duration: 300, easing: Easing.out(Easing.ease) }),
+        withTiming(reverseDeg * 0.91, { duration: 330, easing: Easing.in(Easing.ease) }),
+        withTiming(parkDeg, { duration: 2370, easing: Easing.out(Easing.ease) }),
+      ),
+    )
+    return reset
   }, [
     delay,
     exitProgress,
     exitVisible,
     foreground,
+    motionReady,
     parkDeg,
     parkProgress,
     parkVisible,
+    reduceMotion,
     reverseDeg,
     spokesDeg,
   ])
@@ -181,21 +186,20 @@ function AnimatedBike({ runner, foreground }: { runner: boolean; foreground: boo
 }
 
 function Ramp() {
+  const { reduceMotion, motionReady } = useMotion()
   const rampOpen = useSharedValue(0)
 
   useEffect(() => {
-    let active = true
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!active || reduce) return
-      rampOpen.value = withSequence(
-        withTiming(1, { duration: 1600, easing: Easing.inOut(Easing.ease) }),
-        withDelay(7800, withTiming(0, { duration: 1600, easing: Easing.inOut(Easing.ease) })),
-      )
-    })
+    if (!motionReady || reduceMotion) return
+    rampOpen.value = withSequence(
+      withTiming(1, { duration: 1600, easing: Easing.inOut(Easing.ease) }),
+      withDelay(7800, withTiming(0, { duration: 1600, easing: Easing.inOut(Easing.ease) })),
+    )
     return () => {
-      active = false
+      cancelAnimation(rampOpen)
+      rampOpen.value = 0
     }
-  }, [rampOpen])
+  }, [motionReady, rampOpen, reduceMotion])
 
   const rampProps = useAnimatedProps(() => {
     const tx = interpolate(rampOpen.value, [0, 1], [6, 0])

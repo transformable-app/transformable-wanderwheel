@@ -41,11 +41,16 @@ import {
   X,
 } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
+import { useMotion } from '@/theme/MotionProvider'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { fonts } from '@/theme/tokens'
 import { useTrip, type PlaceMatch } from '@/lib/TripContext'
 import { buildZonedInstant } from '@/lib/buildZonedInstant'
 import type { TimelineItem } from '@/components/TimelineEntry'
+import { ReminderControl } from '@/components/ReminderControl'
+import { useServer } from '@/config/ServerProvider'
+import { reminderScopeKey } from '@/lib/reminderSchedule'
+import { disableItemReminder, refreshItemReminderTime } from '@/lib/reminders'
 
 export type TripModalKind =
   | 'add-stop'
@@ -111,9 +116,12 @@ function mediaMimeType(asset: ImagePicker.ImagePickerAsset) {
 
 export function TripModals({ modal, onChangeModal }: Props) {
   const { colors } = useTheme()
+  const { animationsDisabled } = useMotion()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { session, refresh: refreshSession } = useSession()
+  const { origin } = useServer()
+  const reminderScope = origin && session?.id ? reminderScopeKey(origin, session.id) : null
   const {
     days,
     dayIndex,
@@ -133,6 +141,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
     deleteStopMedia,
     deleteRideMedia,
     setRideActive,
+    tripId,
   } = useTrip()
 
   const currentDay = days[dayIndex] ?? days[0]
@@ -435,6 +444,9 @@ export function TripModals({ modal, onChangeModal }: Props) {
           discoveryId,
           ...(mediaIds.length ? { mediaIds } : {}),
         })
+        if (existing && item && reminderScope && tripId) {
+          await disableItemReminder(reminderScope, tripId, item).catch(() => {})
+        }
       } else {
         const patch =
           modal.kind === 'log-stop'
@@ -452,6 +464,13 @@ export function TripModals({ modal, onChangeModal }: Props) {
 
         if (existing && item) {
           await updateStop(item.id, patch, item.revision!)
+          if (reminderScope && tripId) {
+            if (modal.kind === 'log-stop') {
+              await disableItemReminder(reminderScope, tripId, item).catch(() => {})
+            } else {
+              await refreshItemReminderTime(reminderScope, tripId, { ...item, ...patch }).catch(() => {})
+            }
+          }
         } else {
           await createStop({
             dayId: targetDay.id,
@@ -557,6 +576,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
       } else {
         await deleteStop(item.id, rev)
       }
+      if (reminderScope && tripId) await disableItemReminder(reminderScope, tripId, item).catch(() => {})
       onChangeModal(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete entry.')
@@ -574,7 +594,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
   return (
     <Modal
       visible={!!modal}
-      animationType="slide"
+      animationType={animationsDisabled ? 'none' : 'slide'}
       transparent
       onRequestClose={() => {
         if (viewingPhoto !== null) closePhotoViewer()
@@ -635,6 +655,8 @@ export function TripModals({ modal, onChangeModal }: Props) {
                   {item.distanceM ? ` · ${(item.distanceM / 1609.344).toFixed(1)} mi` : ''}
                   {item.durationS ? ` · ${Math.max(1, Math.round(item.durationS / 60))} min` : ''}
                 </Text>
+
+                <ReminderControl scope={reminderScope} tripId={tripId} item={item} />
 
                 {!!item.note && (
                   <View style={[styles.noteBox, { backgroundColor: colors.surface, borderColor: colors.rule }]}>

@@ -199,6 +199,8 @@ type TripContextValue = {
   progress: ProgressTrip | null
   tracking: boolean
   trackingError: string | null
+  locationPermissionNeeded: boolean
+  resumeProgressTracking: () => void
   tripId: string | null
   trips: TripSummary[]
   title: string
@@ -257,7 +259,7 @@ const TripContext = createContext<TripContextValue>({
   origin: [-75.17, 39.95],
   days: sampleDays,
   setRideActive: () => {},
-  progress: null, tracking: false, trackingError: null,
+  progress: null, tracking: false, trackingError: null, locationPermissionNeeded: false, resumeProgressTracking: () => {},
   revision: 1,
   myRole: null,
   status: 'planned',
@@ -1293,7 +1295,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     const clock = setInterval(() => setNow(Date.now()), 60000)
     return () => clearInterval(clock)
   }, [waitingForStart])
-  const {tracking, error: trackingError} = useProgressTracking({
+  const {tracking, error: trackingError, permissionNeeded: locationPermissionNeeded, resume: resumeProgressTracking} = useProgressTracking({
     tripId: myRole === 'owner' && !rideActive && !waitingForStart ? tripId : null,
     trip: myRole === 'owner' && !rideActive && !waitingForStart ? progress : null,
     origin: serverOrigin, token, cacheScope, refresh,
@@ -1324,6 +1326,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         days,
         route,
         setRideActive, progress, tracking, trackingError,
+        locationPermissionNeeded, resumeProgressTracking,
         revision,
         myRole,
         status,

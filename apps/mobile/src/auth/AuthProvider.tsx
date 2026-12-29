@@ -20,6 +20,8 @@ import {
   sessionGeneration,
   subscribeSessionChanges,
 } from './sessionGeneration'
+import { activateReminderScope } from '@/lib/reminders'
+import { reminderScopeKey } from '@/lib/reminderSchedule'
 
 async function clearUserCache() {
   await Promise.all([
@@ -52,6 +54,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [isDemoMode, setIsDemoMode] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (serverLoading || isLoading) return
+    const scope = origin && session?.id && !isDemoMode ? reminderScopeKey(origin, session.id) : null
+    void activateReminderScope(scope)
+  }, [origin, session?.id, isDemoMode, isLoading, serverLoading])
 
   useEffect(() => {
     return subscribeSessionChanges(() => {

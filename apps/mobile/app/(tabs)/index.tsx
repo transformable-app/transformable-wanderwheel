@@ -60,7 +60,7 @@ export default function TodayScreen() {
     timeline,
     plannedDistanceM,
     traveledDistanceM,
-    progress, tracking, trackingError, myRole,
+    progress, tracking, trackingError, locationPermissionNeeded, resumeProgressTracking, myRole,
     refresh,
     isSyncing,
     canEdit,
@@ -245,7 +245,14 @@ export default function TodayScreen() {
               </View>}
               {progress?.arrivedDayIds?.includes(currentDay.id) && <Text style={{color:colors.ink}}>Arrived · {currentDay.city}</Text>}
               {nextDay && progress?.status !== 'completed' && progress?.status !== 'archived' && <Text style={{color:colors.dim}}>Next · {nextDay.label || nextDay.city}</Text>}
-              {trackingError && myRole === 'owner' && <Text accessibilityRole="alert" style={{color:colors.ink}}>{trackingError}</Text>}
+              {myRole === 'owner' && settings?.mode === 'gps' && !settings.paused && progress?.status !== 'completed' && progress?.status !== 'archived' && <>
+                {trackingError && <Text accessibilityRole="alert" style={{color:colors.ink}}>{trackingError}</Text>}
+                {locationPermissionNeeded && <TouchableOpacity
+                  accessibilityRole="button"
+                  onPress={resumeProgressTracking}
+                  style={{alignSelf:'flex-start', paddingVertical:8}}
+                ><Text style={{color:colors.ink, textDecorationLine:'underline'}}>{tracking ? 'Allow background location' : 'Enable GPS tracking'}</Text></TouchableOpacity>}
+              </>}
             </>}
           </View>
         </View>

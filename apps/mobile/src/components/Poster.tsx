@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
-import { AccessibilityInfo } from 'react-native'
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg'
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedProps,
   useSharedValue,
@@ -9,6 +9,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated'
+import { useMotion } from '@/theme/MotionProvider'
 import { RadBikes } from './RadBikes'
 
 const AnimatedG = Animated.createAnimatedComponent(G)
@@ -108,44 +109,46 @@ export function Poster({
   const mid = night ? '#273c51' : cloudy ? '#496e74' : '#91604c'
   const near = night ? '#112339' : '#204b48'
 
+  const { reduceMotion, motionReady } = useMotion()
   const drift = useSharedValue(-24)
   const glow = useSharedValue(0.75)
   const precip = useSharedValue(0)
   const bolt = useSharedValue(0)
 
   useEffect(() => {
-    let active = true
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!active || reduce) return
-      drift.value = withRepeat(
-        withTiming(24, { duration: 16000, easing: Easing.inOut(Easing.ease) }),
-        -1,
-        true,
-      )
-      glow.value = withRepeat(
-        withTiming(1, { duration: 4000, easing: Easing.inOut(Easing.ease) }),
-        -1,
-        true,
-      )
-      if (rain || snow) {
-        precip.value = withRepeat(withTiming(1, { duration: 1000, easing: Easing.linear }), -1, false)
-      }
-      if (kind === 'storm') {
-        bolt.value = withRepeat(
-          withSequence(
-            withTiming(0, { duration: 4500 }),
-            withTiming(1, { duration: 120 }),
-            withTiming(0, { duration: 2400 }),
-          ),
-          -1,
-          false,
-        )
-      }
-    })
-    return () => {
-      active = false
+    if (!motionReady || reduceMotion) return
+    drift.value = withRepeat(
+      withTiming(24, { duration: 16000, easing: Easing.inOut(Easing.ease) }),
+      -1,
+      true,
+    )
+    glow.value = withRepeat(
+      withTiming(1, { duration: 4000, easing: Easing.inOut(Easing.ease) }),
+      -1,
+      true,
+    )
+    if (rain || snow) {
+      precip.value = withRepeat(withTiming(1, { duration: 1000, easing: Easing.linear }), -1, false)
     }
-  }, [bolt, drift, glow, kind, precip, rain, snow])
+    if (kind === 'storm') {
+      bolt.value = withRepeat(
+        withSequence(
+          withTiming(0, { duration: 4500 }),
+          withTiming(1, { duration: 120 }),
+          withTiming(0, { duration: 2400 }),
+        ),
+        -1,
+        false,
+      )
+    }
+    return () => {
+      for (const value of [drift, glow, precip, bolt]) cancelAnimation(value)
+      drift.value = -24
+      glow.value = 0.75
+      precip.value = 0
+      bolt.value = 0
+    }
+  }, [bolt, drift, glow, kind, motionReady, precip, rain, reduceMotion, snow])
 
   const cloudProps = useAnimatedProps(() => ({
     transform: [{ translateX: drift.value }],

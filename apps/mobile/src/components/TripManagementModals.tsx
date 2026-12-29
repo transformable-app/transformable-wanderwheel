@@ -23,6 +23,7 @@ import { router } from 'expo-router'
 import { MapPin, Search, Share2, Trash2, X } from 'lucide-react-native'
 import { MobileError } from '@web/lib/wanderwheel/client'
 import { useTheme } from '@/theme/ThemeProvider'
+import { useMotion } from '@/theme/MotionProvider'
 import { fonts } from '@/theme/tokens'
 import {
   useTrip,
@@ -59,6 +60,7 @@ function addDaysIso(startIso: string, offsetDays: number): string {
 
 export function TripManagementModals({ modal, onClose }: Props) {
   const { colors } = useTheme()
+  const { animationsDisabled } = useMotion()
   const {
     title,
     days,
@@ -374,7 +376,7 @@ export function TripManagementModals({ modal, onClose }: Props) {
           : 'Delete trip'
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType={animationsDisabled ? 'none' : 'slide'} onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

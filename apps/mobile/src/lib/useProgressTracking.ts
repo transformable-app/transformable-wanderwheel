@@ -1,3 +1,4 @@
+import { requestLocationForAction } from './locationPermission'
 import { MobileError } from '@web/lib/wanderwheel/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
@@ -64,12 +65,32 @@ export function useProgressTracking({
 }: UseProgressTrackingInput): {
   error: string | null
   tracking: boolean
+  permissionNeeded: boolean
+  resume: () => Promise<void>
 } {
   const [error, setError] = useState<string | null>(null)
   const [tracking, setTracking] = useState(false)
   const revisionRef = useRef(trip?.revision ?? 0)
   const syncBusyRef = useRef(false)
-  const activeKey = useRef<string | null>(null)
+  const [permissionNeeded, setPermissionNeeded] = useState(false)
+  const [permissionRevision, recheck] = useState(0)
+  const requesting = useRef(false)
+  const resume = async () => {
+    if (requesting.current || !tripId || !trip) return
+    requesting.current = true
+    try {
+      if (tracking && trip.progressSettings?.backgroundTracking) {
+        await requestLocationForAction('Allow background location to track trip progress when Wanderwheel is closed. Foreground tracking will continue without it.', true)
+      } else {
+        await requestLocationForAction('Allow location to record driving distance and detect arrivals.')
+      }
+      recheck((n) => n + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to request location.')
+    } finally {
+      requesting.current = false
+    }
+  }
   const tripSnapshotKey = trip
     ? JSON.stringify([
         trip.id,
@@ -150,16 +171,14 @@ export function useProgressTracking({
       trip.status !== 'archived' &&
       shouldTrackProgress(trip.progressSettings),
     )
-    const key = eligible ? `${cacheScope}:${tripId}` : null
-    if (!eligible || !key || !trip || !tripId || !cacheScope) {
-      activeKey.current = null
+    if (!eligible || !trip || !tripId || !cacheScope) {
       setTracking(false)
+      setPermissionNeeded(false)
+      setError(null)
       void progressQueue.setTaskConfig(null)
       void Location.stopLocationUpdatesAsync(PROGRESS_LOCATION_TASK).catch(() => {})
       return
     }
-    if (activeKey.current === key) return
-    activeKey.current = key
     let cancelled = false
     let subscription: Location.LocationSubscription | null = null
     const settings = trip.progressSettings!
@@ -208,19 +227,19 @@ export function useProgressTracking({
     void (async () => {
       try {
         const foreground = await Location.getForegroundPermissionsAsync()
-        const foregroundPermission = foreground.granted
-          ? foreground
-          : await Location.requestForegroundPermissionsAsync()
-        if (!foregroundPermission.granted)
-          throw new Error('Allow location access to track private trip progress.')
         if (cancelled) return
+        if (!foreground.granted) {
+          setTracking(false)
+          setPermissionNeeded(true)
+          await progressQueue.setTaskConfig(null)
+          await Location.stopLocationUpdatesAsync(PROGRESS_LOCATION_TASK).catch(() => {})
+          return
+        }
 
         if (settings.backgroundTracking) {
-          const currentBackground = await Location.getBackgroundPermissionsAsync()
-          const backgroundPermission = currentBackground.granted
-            ? currentBackground
-            : await Location.requestBackgroundPermissionsAsync()
+          const backgroundPermission = await Location.getBackgroundPermissionsAsync()
           if (cancelled) return
+          setPermissionNeeded(!backgroundPermission.granted)
           if (backgroundPermission.granted) {
             const state = await progressQueue.get(cacheScope, tripId)
             await progressQueue.setTaskConfig({
@@ -257,6 +276,7 @@ export function useProgressTracking({
             )
           }
         } else {
+          setPermissionNeeded(false)
           await progressQueue.setTaskConfig(null)
           await Location.stopLocationUpdatesAsync(PROGRESS_LOCATION_TASK).catch(() => {})
           subscription = await Location.watchPositionAsync(
@@ -283,9 +303,8 @@ export function useProgressTracking({
       cancelled = true
       subscription?.remove()
       void progressQueue.updateFix(cacheScope, tripId, null)
-      if (activeKey.current === key) activeKey.current = null
     }
-  }, [tripId, tripSnapshotKey, cacheScope, sync])
+  }, [tripId, tripSnapshotKey, cacheScope, sync, permissionRevision])
 
   useEffect(() => {
     if (
@@ -295,11 +314,14 @@ export function useProgressTracking({
     )
       return
     const onState = (state: AppStateStatus) => {
-      if (state === 'active') void sync()
+      if (state === 'active') {
+        if (!requesting.current) recheck((n) => n + 1)
+        void sync()
+      }
     }
     const listener = AppState.addEventListener('change', onState)
     return () => listener.remove()
   }, [sync, tripSnapshotKey])
 
-  return { error, tracking }
+  return { error, tracking, permissionNeeded, resume }
 }

@@ -1,12 +1,14 @@
+import { requestLocationForAction } from '../lib/locationPermission'
 import { itineraryMapKey } from '@/lib/itineraryMapKey'
 import { progressRoute } from '@/lib/progressRoute'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps'
+import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import MapView, { Marker, Polyline, UrlTile, type Region } from 'react-native-maps'
 import * as Location from 'expo-location'
 import Svg, { G, Path, Rect } from 'react-native-svg'
 import { Bike, Bus, Compass, LocateFixed, MapPin, Music2, Pause, Play, Radar, Route } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
+import { useMotion } from '@/theme/MotionProvider'
 import { fonts } from '@/theme/tokens'
 
 type Place = { name: string; point?: number[]; kind: string }
@@ -46,6 +48,24 @@ const frameMs = 50
 const totalTravelMs = 16000
 const restFrames = 2000 / frameMs
 
+function moveToRegion(map: MapView | null, region: Region, animated: boolean) {
+  if (!map) return
+  if (animated || Platform.OS !== 'ios') {
+    map.animateToRegion(region, animated ? 450 : 0)
+    return
+  }
+  // iOS still animates animateToRegion at duration 0, so fit the region's corners instead.
+  const { latitude, longitude, latitudeDelta, longitudeDelta } = region
+  const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
+  map.fitToCoordinates(
+    [
+      { latitude: clamp(latitude - latitudeDelta / 2, 85), longitude: clamp(longitude - longitudeDelta / 2, 180) },
+      { latitude: clamp(latitude + latitudeDelta / 2, 85), longitude: clamp(longitude + longitudeDelta / 2, 180) },
+    ],
+    { animated: false },
+  )
+}
+
 function MovingVan({
   coords,
   heading,
@@ -55,25 +75,19 @@ function MovingVan({
   heading: number
   paused: boolean
 }) {
+  const { reduceMotion, motionReady } = useMotion()
   const [frame, setFrame] = useState(0)
   const legs = coords.length - 1
   const framesPerLeg = legs > 0 ? Math.max(1, totalTravelMs / frameMs / legs) : 1
 
   useEffect(() => {
-    if (paused || legs < 1) return
-    let active = true
-    let timer: ReturnType<typeof setInterval> | undefined
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (!active || reduce) return
-      timer = setInterval(() => {
-        setFrame((prev) => (prev + 1) % (legs * framesPerLeg + restFrames))
-      }, frameMs)
-    })
-    return () => {
-      active = false
-      if (timer) clearInterval(timer)
-    }
-  }, [legs, paused])
+    if (reduceMotion) setFrame(0)
+    if (!motionReady || reduceMotion || paused || legs < 1) return
+    const timer = setInterval(() => {
+      setFrame((prev) => (prev + 1) % (legs * framesPerLeg + restFrames))
+    }, frameMs)
+    return () => clearInterval(timer)
+  }, [legs, motionReady, paused, reduceMotion])
 
   if (!coords.length) return null
   const progress = Math.min(frame / framesPerLeg, legs)
@@ -110,6 +124,12 @@ export function JournalMap({
   onSelectPlace,
 }: Props) {
   const { colors } = useTheme()
+  const { animationsDisabled, reduceMotion } = useMotion()
+  // Read through a ref so toggling the setting does not refocus the map or restart location.
+  const animateCameraRef = useRef(!animationsDisabled)
+  useEffect(() => {
+    animateCameraRef.current = !animationsDisabled
+  }, [animationsDisabled])
   const mapRef = useRef<MapView>(null)
   const [mode, setMode] = useState<'route' | 'nearby'>('route')
   const [radar, setRadar] = useState(false)
@@ -154,23 +174,23 @@ export function JournalMap({
       prevDeviceCoordRef.current = next
       setDeviceCoord(next)
       if (centerMap) {
-        mapRef.current?.animateToRegion(
+        moveToRegion(
+          mapRef.current,
           {
             ...next,
             latitudeDelta: mode === 'nearby' ? 0.12 : 1.5,
             longitudeDelta: mode === 'nearby' ? 0.12 : 1.5,
           },
-          450,
+          animateCameraRef.current,
         )
       }
     }
 
     ;(async () => {
-      const { status } = await Location.requestForegroundPermissionsAsync()
+      const allowed = await requestLocationForAction('Allow location to show your live van on the map.')
       if (!active) return
-      if (status !== 'granted') {
+      if (!allowed) {
         setLiveVan(false)
-        Alert.alert('Permission needed', 'Location permission is required to show your live van location on the map.')
         return
       }
 
@@ -184,7 +204,7 @@ export function JournalMap({
       }
 
       if (!active) return
-      locationSubRef.current = await Location.watchPositionAsync(
+      const subscription = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.Balanced,
           timeInterval: 5_000,
@@ -192,7 +212,13 @@ export function JournalMap({
         },
         (loc) => applyLocation(loc, false),
       )
-    })()
+      if (active) locationSubRef.current = subscription
+      else subscription.remove()
+    })().catch((err) => {
+      if (!active) return
+      setLiveVan(false)
+      Alert.alert('Location unavailable', err instanceof Error ? err.message : 'Unable to start live van location.')
+    })
 
     return () => {
       active = false
@@ -240,7 +266,7 @@ export function JournalMap({
     if (mode === 'route' && routeCoords.length > 1) {
       mapRef.current?.fitToCoordinates(routeCoords, {
         edgePadding: { top: 48, right: 40, bottom: 48, left: 40 },
-        animated: true,
+        animated: animateCameraRef.current,
       })
       return
     }
@@ -251,12 +277,12 @@ export function JournalMap({
       if (nearbyCoords.length > 1) {
         mapRef.current?.fitToCoordinates(nearbyCoords, {
           edgePadding: { top: 48, right: 40, bottom: 48, left: 40 },
-          animated: true,
+          animated: animateCameraRef.current,
         })
         return
       }
     }
-    mapRef.current?.animateToRegion(focusCoord, 450)
+    moveToRegion(mapRef.current, focusCoord, animateCameraRef.current)
   }, [focusCoord, mode, places, routeCoords])
 
   useEffect(focusMap, [focusMap])
@@ -412,7 +438,7 @@ export function JournalMap({
           <LocateFixed size={16} color={liveVan ? '#ffffff' : colors.ink} />
         </TouchableOpacity>
 
-        {mode === 'route' && !progressPoint && animateVan && !activeLiveCoord && (
+        {mode === 'route' && !progressPoint && animateVan && !activeLiveCoord && !reduceMotion && (
           <TouchableOpacity
             onPress={() => setVanPaused((p) => !p)}
             accessibilityLabel={vanPaused ? 'Play van animation' : 'Pause van animation'}

@@ -3,6 +3,7 @@ import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } fr
 import { Swipeable } from 'react-native-gesture-handler'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useTheme } from '@/theme/ThemeProvider'
+import { useMotion } from '@/theme/MotionProvider'
 import { fonts } from '@/theme/tokens'
 import { useTrip } from '@/lib/TripContext'
 import { JournalMap } from '@/components/JournalMap'
@@ -11,6 +12,7 @@ import type { TimelineItem } from '@/components/TimelineEntry'
 
 export default function ItineraryScreen() {
   const { colors } = useTheme()
+  const { animationsDisabled } = useMotion()
   const { tripId, title, origin, days, route, dayIndex, setDayIndex, timeline, previewDay } = useTrip()
   const router = useRouter()
   const scrollRef = React.useRef<ScrollView>(null)
@@ -58,7 +60,7 @@ export default function ItineraryScreen() {
     const selectedTripId = tripId
     setPreviewIndex(index)
     setPreviewPlaces(index === dayIndex ? timeline : [])
-    if (scrollToMap) scrollRef.current?.scrollTo({ y: 0, animated: true })
+    if (scrollToMap) scrollRef.current?.scrollTo({ y: 0, animated: !animationsDisabled })
 
     if (index === dayIndex) return
     try {
@@ -70,7 +72,7 @@ export default function ItineraryScreen() {
         setPreviewPlaces([])
       }
     }
-  }, [dayIndex, previewDay, timeline, tripId])
+  }, [animationsDisabled, dayIndex, previewDay, timeline, tripId])
 
   const openInToday = React.useCallback((index: number) => {
     previewRequestRef.current += 1
