@@ -2137,6 +2137,7 @@ export default function Journal({
                       <label>
                         {label}
                         <Input
+                          aria-label={k === 'distance' ? 'Road miles' : label}
                           required={k !== 'distance'}
                           onClick={
                             k === 'distance'

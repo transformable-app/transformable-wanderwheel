@@ -141,9 +141,17 @@ export function wanderwheel(
     if (!res.ok) throw new MobileError(res.status, parseRootError(data))
     return data as T
   }
-  async function uploadMedia(file: Blob, filename = 'journal-upload') {
+  async function uploadMedia(
+    file: Blob | { uri: string; name: string; type: string },
+    filename = 'journal-upload',
+  ) {
     const form = new FormData()
-    form.append('file', file, filename)
+    if ('uri' in file) {
+      // React Native accepts URI descriptors and ignores the browser filename argument.
+      form.append('file', file as unknown as Blob)
+    } else {
+      form.append('file', file, filename)
+    }
     const res = await fetch(normalizedOrigin + '/api/media', {
       method: 'POST',
       credentials: token ? 'omit' : 'same-origin',

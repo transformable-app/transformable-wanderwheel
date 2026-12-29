@@ -1,5 +1,5 @@
 import React from 'react'
-import { Switch, Text, TouchableOpacity, View } from 'react-native'
+import { Platform, Switch, Text, TouchableOpacity, View } from 'react-native'
 import type { ProgressSettings } from '@web/lib/wanderwheel/schema'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
@@ -18,7 +18,15 @@ export function ProgressOptions({
   const gps = value.mode === 'gps'
   function toggle(key: Exclude<keyof ProgressSettings, 'mode'>, label: string) {
     return (
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          minHeight: 44,
+          paddingEnd: Platform.OS === 'ios' ? 16 : 0,
+        }}
+      >
         <Text style={[text, { flex: 1 }]}>{label}</Text>
         <Switch
           accessibilityLabel={label}

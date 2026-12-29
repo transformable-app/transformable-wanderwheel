@@ -67,3 +67,27 @@ it('surfaces password verification failures without treating them as deletion su
     message: 'Unable to verify your password. Please try again.',
   })
 })
+
+it('passes a named native photo through multipart with the session token', async () => {
+  const append = vi.fn()
+  vi.stubGlobal(
+    'FormData',
+    class {
+      append = append
+    },
+  )
+  const fetch = vi.fn(async () => Response.json({ doc: { id: 'photo' } }))
+  vi.stubGlobal('fetch', fetch)
+  const photo = { uri: 'file:///photo.jpg', name: 'photo.jpg', type: 'image/jpeg' }
+  const client = wanderwheel('https://custom.example/', async () => 'token')
+  expect(await client.uploadMedia(photo)).toEqual({ id: 'photo' })
+  expect(append).toHaveBeenCalledWith('file', photo)
+  expect(fetch).toHaveBeenCalledWith(
+    'https://custom.example/api/media',
+    expect.objectContaining({
+      method: 'POST',
+      headers: { Authorization: 'JWT token' },
+      body: expect.any(FormData),
+    }),
+  )
+})

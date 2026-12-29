@@ -41,7 +41,6 @@ export function getRuntimePublicSiteURL(): string {
   const raw =
     configured ||
     (vercel ? `https://${vercel}` : '') ||
-    'https://wanderwheel.formable.app' ||
     'http://localhost:3000'
 
   return raw.replace(/\/+$/, '') || 'http://localhost:3000'

@@ -17,7 +17,7 @@ const body = details.parse({
   routeDetails: 'Stay overnight in Asheville on the first night.',
   days: [1, 2].map((n) => ({
     id: `day-${n}`,
-    date: `2026-12-1${n}`,
+    date: `2027-01-0${n}`,
     city: 'Charlotte',
     region: 'NC',
     center: [-80.84, 35.22],

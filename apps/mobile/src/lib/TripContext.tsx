@@ -992,10 +992,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       if (isDemo) {
         throw new Error('Photo uploads require signing in.')
       }
-      const response = await fetch(uri)
-      const blob = await response.blob()
-      const typedBlob = blob.type ? blob : new Blob([blob], { type: mimeType })
-      const doc = await getClient().uploadMedia(typedBlob, filename)
+      const doc = await getClient().uploadMedia({ uri, name: filename, type: mimeType })
       return doc.id
     },
     [isDemo, getClient],

@@ -6,10 +6,13 @@ import {
   lexicalEditor,
 } from '@payloadcms/richtext-lexical'
 
+import sharp from 'sharp'
+
 import { anyone } from '../access/anyone'
 import { authenticated } from '../access/authenticated'
 import {
   adminAuthenticatedAndNotPostsManager,
+  userHasCustomerRole,
   userHasPostsManagerRole,
 } from '../access/contentManagerRestrictions'
 import { getMediaStaticDir } from '../utilities/mediaStorage'
@@ -22,7 +25,20 @@ export const Media: CollectionConfig = {
   },
   access: {
     admin: adminAuthenticatedAndNotPostsManager,
-    create: authenticated,
+    create: async (args) => {
+      const { user, file } = args.req
+      if (!userHasCustomerRole(user)) return authenticated(args)
+
+      // Journal photos use the same public media endpoint as CMS uploads.
+      // Verify the bytes because the client controls the MIME type and filename.
+      if (!file?.data?.length) return false
+      try {
+        const { format } = await sharp(file.data).metadata()
+        return ['jpeg', 'png', 'webp', 'heif', 'gif', 'avif'].includes(format)
+      } catch {
+        return false
+      }
+    },
     delete: authenticated,
     read: anyone,
     update: authenticated,

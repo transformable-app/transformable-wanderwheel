@@ -53,7 +53,8 @@ function withCarPlay(config, options = {}) {
     const target = project.getFirstTarget()
     const filePath = 'Wanderwheel/SceneDelegate.swift'
     if (!project.hasFile(filePath)) {
-      project.addSourceFile(filePath, { target: target.uuid })
+      const wanderwheelGroup = project.findPBXGroupKey({ name: 'Wanderwheel' })
+      project.addSourceFile(filePath, { target: target.uuid }, wanderwheelGroup)
     }
     return mod
   })

@@ -320,13 +320,13 @@ describe('PlaceLookup and Journal New trip geocoding', () => {
           traveledDistanceM: 0,
           status: 'planned',
           dayCount: 2,
-          startDate: '2026-07-01',
-          endDate: '2026-07-02',
+          startDate: '2027-07-01',
+          endDate: '2027-07-02',
           destination: 'Tacoma, Washington',
           days: [
             {
               id: 'day-1',
-              date: '2026-07-01',
+              date: '2027-07-01',
               city: 'Chicago',
               region: 'Illinois',
               timeZone: 'America/Chicago',
@@ -361,8 +361,8 @@ describe('PlaceLookup and Journal New trip geocoding', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tacoma, Washington/i }))
 
     fireEvent.change(screen.getByLabelText('Road miles'), { target: { value: '2800' } })
-    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-07-01' } })
-    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-07-02' } })
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-07-01' } })
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2027-07-02' } })
 
     fireEvent.click(screen.getByRole('button', { name: 'Add waypoint' }))
     fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Chicago' } })
@@ -382,7 +382,7 @@ describe('PlaceLookup and Journal New trip geocoding', () => {
       days: [
         {
           id: 'day-1',
-          date: '2026-07-01',
+          date: '2027-07-01',
           city: 'Chicago',
           region: 'Illinois',
           timeZone: 'America/Chicago',
@@ -390,7 +390,7 @@ describe('PlaceLookup and Journal New trip geocoding', () => {
         },
         {
           id: 'day-2',
-          date: '2026-07-02',
+          date: '2027-07-02',
           city: 'Tacoma',
           region: 'Washington',
           timeZone: 'America/Los_Angeles',
@@ -415,13 +415,13 @@ describe('PlaceLookup and Journal New trip geocoding', () => {
       traveledDistanceM: 0,
       status: 'active',
       dayCount: 1,
-      startDate: '2026-07-01',
-      endDate: '2026-07-01',
+      startDate: '2027-07-01',
+      endDate: '2027-07-01',
       destination: 'Chicago, Illinois',
       days: [
         {
           id: 'day-1',
-          date: '2026-07-01',
+          date: '2027-07-01',
           city: 'Chicago',
           region: 'Illinois',
           timeZone: 'America/Chicago',

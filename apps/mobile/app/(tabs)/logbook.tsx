@@ -68,7 +68,7 @@ export default function LogbookScreen() {
           <DayStrip days={days} selectedIndex={dayIndex} onSelect={setDayIndex} />
         )}
 
-        <View style={styles.filters}>
+        <View style={[styles.filters, days.length > 1 && styles.filtersBelowDays]}>
           {FILTERS.map((f) => {
             const active = filter === f
             return (
@@ -166,6 +166,7 @@ const styles = StyleSheet.create({
   kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
   title: { fontSize: 30, fontWeight: '600', letterSpacing: -1, marginTop: 4, marginBottom: 14 },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  filtersBelowDays: { marginTop: 12 },
   filterBtn: {
     paddingHorizontal: 14,
     paddingVertical: 8,

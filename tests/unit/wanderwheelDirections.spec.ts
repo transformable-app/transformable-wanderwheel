@@ -495,13 +495,13 @@ describe('Journal New trip Google Directions integration', () => {
           traveledDistanceM: 0,
           status: 'planned',
           dayCount: 2,
-          startDate: '2026-07-01',
-          endDate: '2026-07-02',
+          startDate: '2027-07-01',
+          endDate: '2027-07-02',
           destination: 'Tacoma, Washington',
           days: [
             {
               id: 'day-1',
-              date: '2026-07-01',
+              date: '2027-07-01',
               city: 'Tacoma',
               region: 'Washington',
               timeZone: 'America/Los_Angeles',
@@ -543,8 +543,8 @@ describe('Journal New trip Google Directions integration', () => {
     expect((screen.getByLabelText('Road miles') as HTMLInputElement).value).toBe('2850')
     expect(screen.getByText('Estimated via Google Directions.')).toBeTruthy()
 
-    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-07-01' } })
-    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-07-02' } })
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-07-01' } })
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2027-07-02' } })
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Create trip' }))
