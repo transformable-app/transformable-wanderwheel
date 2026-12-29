@@ -38,8 +38,31 @@ const updateOne = vi.fn(async (query, update) => {
   trip.revision++
   return { matchedCount: 1 }
 })
+let freePromptsUsed: number | undefined
+type PromptClause = { freeAiPromptsUsed?: { $exists?: boolean; $lt?: number } }
+const userUpdateOne = vi.fn(async (filter: { $or?: PromptClause[] }, update: { $inc?: { freeAiPromptsUsed?: number } }) => {
+  const inc = update.$inc?.freeAiPromptsUsed ?? 0
+  if (inc > 0 && filter.$or) {
+    // Emulate the atomic conditional reservation the endpoint relies on.
+    const allowed = filter.$or.some((clause) => {
+      if (clause.freeAiPromptsUsed?.$exists === false) return freePromptsUsed === undefined
+      const lt = clause.freeAiPromptsUsed?.$lt
+      return lt !== undefined && (freePromptsUsed === undefined || freePromptsUsed < lt)
+    })
+    if (!allowed) return { matchedCount: 0 }
+    freePromptsUsed = (freePromptsUsed ?? 0) + inc
+    return { matchedCount: 1 }
+  }
+  if (inc < 0) {
+    freePromptsUsed = (freePromptsUsed ?? 0) + inc
+    return { matchedCount: 1 }
+  }
+  return { matchedCount: 0 }
+})
+const freeUser = { tier: 'free', source: 'manual', expiresAt: null }
 beforeEach(() => {
   vi.clearAllMocks()
+  freePromptsUsed = undefined
   trip = {
     id: tripId,
     slug: 'summer',
@@ -86,11 +109,12 @@ async function call(
   body?: object,
   revision = trip.revision,
   userId = uid,
+  entitlements?: { tier: string; source?: string; expiresAt?: string | null },
 ) {
   const path = '/mobile/v1/trips/:trip/plan/' + action
   const endpoint = mobileEndpoints.find((e) => e.path === path)!
   const request = {
-    user: { id: userId, collection: 'users', roleNames: [] },
+    user: { id: userId, collection: 'users', roleNames: [], entitlements },
     context: {},
     routeParams: { trip: tripId },
     url: 'http://localhost/api/mobile/v1/trips/' + tripId + '/plan/' + action,
@@ -98,7 +122,7 @@ async function call(
     headers: new Headers({ 'If-Match': '"' + revision + '"' }),
     json: async () => body,
     payload: {
-      db: { collections: { trips: { updateOne } } },
+      db: { collections: { trips: { updateOne }, users: { updateOne: userUpdateOne } } },
       logger: { error: vi.fn() },
       find: async ({ collection }: { collection: string }) => ({
         docs:
@@ -152,4 +176,42 @@ it('preserves a stop logged after an AI edit when rolling back', async () => {
   const restored = await call('rollback', { versionId: edited.data.versions[0].id })
   expect(restored.status).toBe(200)
   expect(trip.planChat!.stops[0].body.visitedAt).toBe('2026-06-16T20:00:00Z')
+})
+it('charges each free AI prompt against the lifetime pool and blocks the sixth', async () => {
+  for (let i = 0; i < 5; i++) {
+    const sent = await call('chat', { message: 'Move stop ' + i }, trip.revision, uid, freeUser)
+    expect(sent.status).toBe(200)
+  }
+  expect(freePromptsUsed).toBe(5)
+  expect(revisePlan).toHaveBeenCalledTimes(5)
+  const blocked = await call('chat', { message: 'One more' }, trip.revision, uid, freeUser)
+  expect(blocked.status).toBe(402)
+  expect(blocked.data.error.code).toBe('FREE_PROMPT_LIMIT_REACHED')
+  expect(revisePlan).toHaveBeenCalledTimes(5)
+})
+it('releases the prompt slot when a free request fails before saving', async () => {
+  vi.mocked(revisePlan).mockRejectedValueOnce(new Error('Offline'))
+  const failed = await call('chat', { message: 'Change' }, trip.revision, uid, freeUser)
+  expect(failed.status).toBe(500)
+  expect(freePromptsUsed).toBe(0)
+  const retry = await call('chat', { message: 'Change' }, trip.revision, uid, freeUser)
+  expect(retry.status).toBe(200)
+  expect(freePromptsUsed).toBe(1)
+})
+it('never charges paid accounts or rollbacks for prompts', async () => {
+  const paid = await call('chat', { message: 'Change' })
+  expect(paid.status).toBe(200)
+  expect(userUpdateOne).not.toHaveBeenCalled()
+  expect(freePromptsUsed).toBeUndefined()
+
+  const restored = await call(
+    'rollback',
+    { versionId: paid.data.versions[0].id },
+    trip.revision,
+    uid,
+    freeUser,
+  )
+  expect(restored.status).toBe(200)
+  expect(userUpdateOne).not.toHaveBeenCalled()
+  expect(freePromptsUsed).toBeUndefined()
 })

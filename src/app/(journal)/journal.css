@@ -1525,9 +1525,28 @@ body:has(.plan-chat) .journal {
   margin-top: 1.5rem;
 }
 .trip-recap-gallery figure { margin: 0; overflow: hidden; border-radius: .6rem; background: white; }
-.trip-recap-gallery img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.trip-recap-photo, .journal-item-photo {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.trip-recap-photo:focus-visible, .journal-item-photo:focus-visible {
+  outline: 3px solid #176b50;
+  outline-offset: 3px;
+}
+.trip-recap-photo img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
 .trip-recap-gallery figcaption { display: grid; gap: .25rem; padding: .8rem; }
 .trip-recap-empty { grid-column: 1 / -1; }
+.journal-item-gallery { display: flex; flex-wrap: wrap; gap: .65rem; margin: .75rem 0; }
+.journal-item-photo { width: min(7rem, 28vw); overflow: hidden; border-radius: .45rem; }
+.journal-item-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.trip-photo-loading { display: grid; min-height: 5rem; place-items: center; font-size: .85rem; opacity: .7; }
+.trip-photo-viewer { width: min(96vw, 72rem); max-width: 72rem; }
+.trip-photo-viewer-image { display: block; width: 100%; max-height: min(72vh, 54rem); object-fit: contain; }
+.trip-photo-viewer-nav { display: flex; justify-content: space-between; gap: 1rem; }
 @media (max-width: 600px) {
   .trip-recap-heading { align-items: start; flex-direction: column; }
   .trip-recap-map .atlas { min-height: 280px; }

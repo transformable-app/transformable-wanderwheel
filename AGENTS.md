@@ -1062,6 +1062,7 @@ export const myPlugin =
 - `trips` is additionally admin-managed: users with the `Admin` role can read, create, edit and delete trips from the admin panel in every environment. Admins can inspect `stops`, `rides` and `trip-shares` and delete selected IDs via `/api/wanderwheel/admin/delete`. Keep generic writes disabled and share locations private.
 - Admin trip edits must bump `revision` (see `bumpTripRevision`) so mobile clients holding a stale `If-Match` revision get `412 REVISION_CONFLICT` instead of overwriting the change. Admin-created trips get auto-generated `requestKey`/`digest` idempotency fields, and deleting a trip cascades to its stops, rides and shares.
 - The mobile API validates `clientId` with `z.uuid()` (see `src/lib/wanderwheel/schema.ts`), and React Native has no global `crypto.randomUUID`. Generate request client IDs with `uuid.v4()` from `expo-modules-core` (the same source `TripContext.createTrip` uses); never fall back to a timestamp/random string, which the server rejects with `422 INVALID_INPUT`.
+- "Plan with AI" is limited to five prompts per free account (`FREE_AI_PROMPTS` in `src/lib/wanderwheel/pricing.ts`). Each prompt is atomically reserved with a conditional `$inc` on the user's `freeAiPromptsUsed` field before Gemini is invoked; a request that fails before saving releases its slot, and question-only replies still count. Exhausted pools return 402 `FREE_PROMPT_LIMIT_REACHED`. Paid accounts are unlimited, and rollbacks/version reads never consume prompts.
 
 ## Mobile iOS Simulator Build (Command Line)
 

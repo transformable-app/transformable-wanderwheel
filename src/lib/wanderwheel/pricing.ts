@@ -1,5 +1,6 @@
 export const FREE_MAX_TRIPS = 1
 export const FREE_LIFETIME_TRIPS = 5
+export const FREE_AI_PROMPTS = 5
 
 export type EntitlementTier = 'free' | 'pro' | 'lifetime'
 
@@ -36,6 +37,7 @@ export const PRICING_PLANS: PricingPlan[] = [
     features: [
       '1 owned multi-day trip with route map & journal',
       'Unlimited shared trips as a viewer or editor',
+      '5 AI planning prompts',
       'Stops, rides, photos, and logbook',
       'No credit card required',
     ],

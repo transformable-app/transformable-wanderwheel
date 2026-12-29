@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useSegments } from 'expo-router'
+import { router, useSegments } from 'expo-router'
 import { History, MessageCircle, RotateCcw, Send, X } from 'lucide-react-native'
 import { MobileError } from '@web/lib/wanderwheel/client'
 import type { PlanVersion } from '@web/lib/wanderwheel/planChat'
@@ -37,6 +37,7 @@ export function PlanChatFab() {
   const [currentRevision, setCurrentRevision] = useState(revision)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [needsUpgrade, setNeedsUpgrade] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [confirmation, setConfirmation] = useState<string | undefined>(undefined)
@@ -71,7 +72,6 @@ export function PlanChatFab() {
         if (!active) return
         setVersions(result.versions)
         setCurrentRevision(result.revision)
-        setError('')
       })
       .catch(() => {
         if (active) {
@@ -103,6 +103,7 @@ export function PlanChatFab() {
 
     setBusy(true)
     setError('')
+    setNeedsUpgrade(false)
     try {
       const client = createApiClient(origin, async () => token).trip(tripId)
       const result = versionId
@@ -124,6 +125,8 @@ export function PlanChatFab() {
       }
     } catch (err) {
       const code = err instanceof MobileError ? err.code : ''
+      const limit = code === 'FREE_PROMPT_LIMIT_REACHED'
+      setNeedsUpgrade(limit)
       setError(
         code === 'REVISION_CONFLICT' || code === 'PLAN_ENTRIES_CHANGED'
           ? 'The plan changed elsewhere. Reopen the chat to refresh, then try again.'
@@ -131,9 +134,11 @@ export function PlanChatFab() {
             ? 'Gemini is unavailable. Your plan has not changed; you can still restore a saved version.'
             : code === 'PLAN_VERSION_LIMIT'
               ? 'This trip has reached its saved-version limit. Your plan has not changed.'
-              : code === 'LOGGED_ACTIVITY_PROTECTED' || code === 'UNSAFE_PLAN_CHANGE'
-                ? 'That change conflicts with saved activities or dates. Try a more specific request.'
-                : 'Could not save the change. Reopen version history to check the current plan before retrying.',
+              : limit
+                ? 'You’ve used all five free AI prompts. Upgrade to Wanderwheel Pro for unlimited AI planning.'
+                : code === 'LOGGED_ACTIVITY_PROTECTED' || code === 'UNSAFE_PLAN_CHANGE'
+                  ? 'That change conflicts with saved activities or dates. Try a more specific request.'
+                  : 'Could not save the change. Reopen version history to check the current plan before retrying.',
       )
     } finally {
       setBusy(false)
@@ -454,6 +459,22 @@ export function PlanChatFab() {
                 <Text style={[styles.errorText, { color: colors.rust, fontFamily: fonts.body }]}>
                   {error}
                 </Text>
+                {needsUpgrade && (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => router.push('/paywall')}
+                    style={[styles.upgradeBtn, { borderColor: colors.rust }]}
+                  >
+                    <Text
+                      style={[
+                        styles.upgradeBtnText,
+                        { color: colors.rust, fontFamily: fonts.body },
+                      ]}
+                    >
+                      Upgrade to Pro
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
@@ -707,6 +728,18 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  upgradeBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1.5,
+  },
+  upgradeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   compose: {
     flexDirection: 'row',

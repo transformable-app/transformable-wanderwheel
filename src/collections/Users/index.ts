@@ -219,6 +219,12 @@ export const Users: CollectionConfig = {
       access: { create: () => false, update: () => false, read: () => false },
     },
     {
+      name: 'freeAiPromptsUsed',
+      type: 'number',
+      admin: { hidden: true },
+      access: { create: () => false, update: () => false, read: () => false },
+    },
+    {
       name: 'revenuecatId',
       type: 'text',
       index: true,

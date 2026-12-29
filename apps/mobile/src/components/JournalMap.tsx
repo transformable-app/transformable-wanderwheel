@@ -1,6 +1,7 @@
+import { itineraryMapKey } from '@/lib/itineraryMapKey'
 import { progressRoute } from '@/lib/progressRoute'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AccessibilityInfo, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { AccessibilityInfo, Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import MapView, { Marker, Polyline, UrlTile } from 'react-native-maps'
 import * as Location from 'expo-location'
 import Svg, { G, Path, Rect } from 'react-native-svg'
@@ -11,6 +12,7 @@ import { fonts } from '@/theme/tokens'
 type Place = { name: string; point?: number[]; kind: string }
 
 type Props = {
+  itinerary?: boolean
   days: { city: string; center: number[] }[]
   index: number
   places: Place[]
@@ -97,6 +99,7 @@ function MovingVan({
 }
 
 export function JournalMap({
+  itinerary = false,
   days,
   index,
   places,
@@ -112,6 +115,17 @@ export function JournalMap({
   const mapRef = useRef<MapView>(null)
   const [mode, setMode] = useState<'route' | 'nearby'>('route')
   const [radar, setRadar] = useState(false)
+
+  // AIRMap can abort when nearby pins are replaced in place. When the selected
+  // stop changes, snap the map back to the route view instead of swapping the
+  // overlay set under a live nearby (or radar) session.
+  const placesSignature = useMemo(
+    () => places.map((p) => `${p.name}\u0001${p.kind}\u0001${p.point?.join(',') ?? ''}`).join('\u0002'),
+    [places],
+  )
+  useEffect(() => {
+    setMode('route')
+  }, [placesSignature])
   const [heading, setHeading] = useState(0)
   const [vanPaused, setVanPaused] = useState(false)
   const [liveVan, setLiveVan] = useState(false)
@@ -214,7 +228,11 @@ export function JournalMap({
     }
   }, [days, index, mode, origin])
 
-  useEffect(() => {
+  const nativeMapKey = itinerary && Platform.OS === 'ios'
+    ? itineraryMapKey(mode, index, places, radar, Boolean(activeLiveCoord))
+    : undefined
+
+  const focusMap = React.useCallback(() => {
     if (mode === 'route' && routeCoords.length > 1) {
       mapRef.current?.fitToCoordinates(routeCoords, {
         edgePadding: { top: 48, right: 40, bottom: 48, left: 40 },
@@ -237,9 +255,13 @@ export function JournalMap({
     mapRef.current?.animateToRegion(focusCoord, 450)
   }, [focusCoord, mode, places, routeCoords])
 
+  useEffect(focusMap, [focusMap])
+
   return (
     <View style={[styles.atlas, { backgroundColor: colors.atlasBg }]}>
       <MapView
+        key={nativeMapKey}
+        onMapReady={nativeMapKey ? focusMap : undefined}
         ref={mapRef}
         style={StyleSheet.absoluteFill}
         initialRegion={focusCoord}

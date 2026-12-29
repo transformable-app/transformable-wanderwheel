@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FREE_AI_PROMPTS,
   FREE_MAX_TRIPS,
   PRICING_PLANS,
   isPaidEntitlement,
@@ -9,8 +10,10 @@ import {
 describe('Wanderwheel pricing and entitlements', () => {
   it('exposes free-tier trip limit and public plan catalog', () => {
     expect(FREE_MAX_TRIPS).toBe(1)
+    expect(FREE_AI_PROMPTS).toBe(5)
     expect(PRICING_PLANS.map((p) => p.id)).toEqual(['free', 'monthly', 'annual', 'lifetime'])
     expect(PRICING_PLANS.map((p) => p.priceLabel)).toEqual(['$0', '$4.99', '$39.99', '$99.99'])
+    expect(PRICING_PLANS.find((p) => p.id === 'free')?.features).toContain('5 AI planning prompts')
     expect(PRICING_PLANS.find((p) => p.id === 'annual')?.highlight).toBe(true)
   })
 

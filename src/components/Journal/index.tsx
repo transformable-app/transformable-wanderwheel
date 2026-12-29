@@ -14,6 +14,7 @@ import {
   MapPin,
   Music2,
   ChevronRight,
+  ChevronLeft,
   Plus,
   CheckCircle2,
   UserRound,
@@ -47,6 +48,7 @@ import { TripCalendar } from './TripCalendar'
 import { JournalMap } from './Map'
 import { PlaceLookup, type PlaceValue } from './PlaceLookup'
 import { MediaUploadField } from './MediaUploadField'
+import { JournalPhoto } from './JournalPhoto'
 import demo from '../../../docs/wanderwheel-day.example.json'
 import bundledDemo from '@/lib/wanderwheel/demoSnapshot.json'
 import { instant } from '@/lib/wanderwheel/localTime'
@@ -277,6 +279,8 @@ export default function Journal({
   const [timer, startTimer] = useState<number>()
   const [seconds, tick] = useState(0)
   const [review, reviewRide] = useState(false)
+  const [galleryIndex, setGalleryIndex] = useState<number | null>(null)
+  const [viewerPhotos, setViewerPhotos] = useState<{ entry: Item; mediaId: string }[]>([])
   useEffect(() => {
     if (!timer) return
     const interval = setInterval(() => tick(Math.floor((Date.now() - timer) / 1000)), 1000)
@@ -323,6 +327,10 @@ export default function Journal({
   const planningDays = trip.planningDays ?? trip.days,
     day = planningDays[Math.min(index, planningDays.length - 1)],
     zone = day.timeZone
+  const galleryPhotos = entries.flatMap((entry) =>
+    (entry.mediaIds ?? []).map((mediaId) => ({ entry, mediaId })),
+  )
+  const selectedPhoto = galleryIndex === null ? null : viewerPhotos[galleryIndex] ?? null
   const privatePage = Boolean(tripSlug && guest)
   const [preview, setPreview] = useState<{
     origin: string | null
@@ -1481,23 +1489,25 @@ export default function Journal({
                   />
                 </div>
                 <div className="trip-recap-gallery">
-                  {entries
-                    .flatMap((entry) =>
-                      (entry.mediaIds ?? []).map((mediaId) => ({ entry, mediaId })),
-                    )
-                    .map(({ entry, mediaId }) => (
-                      <figure key={entry.id + '-' + mediaId}>
-                        <img
-                          src={'/api/media/' + encodeURIComponent(mediaId)}
-                          alt={entry.name}
-                          loading="lazy"
-                        />
-                        <figcaption>
-                          <strong>{entry.name}</strong>
-                          <span>{entry.note || entry.kind}</span>
-                        </figcaption>
-                      </figure>
-                    ))}
+                  {galleryPhotos.map(({ entry, mediaId }, photoIndex) => (
+                    <figure key={entry.id + '-' + mediaId}>
+                      <button
+                        type="button"
+                        className="trip-recap-photo"
+                        aria-label={`View photo ${photoIndex + 1} of ${galleryPhotos.length}: ${entry.name}`}
+                        onClick={() => {
+                          setViewerPhotos(galleryPhotos)
+                          setGalleryIndex(photoIndex)
+                        }}
+                      >
+                        <JournalPhoto mediaId={mediaId} alt={entry.name} />
+                      </button>
+                      <figcaption>
+                        <strong>{entry.name}</strong>
+                        <span>{entry.note || entry.kind}</span>
+                      </figcaption>
+                    </figure>
+                  ))}
                   {!entries.some((entry) => entry.mediaIds?.length) && (
                     <p className="trip-recap-empty">
                       {trip.status === 'completed'
@@ -1728,7 +1738,26 @@ export default function Journal({
                 {item.distanceM ? ' · ' + miles(item.distanceM) + ' mi' : ''}
               </p>
               {item.note && <p>{item.note}</p>}
-              {item.mediaIds?.length ? <p>{item.mediaIds.length} attached photo(s)</p> : null}
+              {item.mediaIds?.length ? (
+                <section className="journal-item-gallery" aria-label={`${item.name} photos`}>
+                  {item.mediaIds.map((mediaId, itemPhotoIndex, ids) => {
+                    return (
+                      <button
+                        key={mediaId}
+                        type="button"
+                        className="journal-item-photo"
+                        aria-label={`View ${item.name} photo ${itemPhotoIndex + 1} of ${ids.length}`}
+                        onClick={() => {
+                          setViewerPhotos(ids.map((id) => ({ entry: item, mediaId: id })))
+                          setGalleryIndex(itemPhotoIndex)
+                        }}
+                      >
+                        <JournalPhoto mediaId={mediaId} alt={item.name} />
+                      </button>
+                    )
+                  })}
+                </section>
+              ) : null}
               {canEdit && !guest && item.revision !== undefined && (
                 <>
                   <MediaUploadField
@@ -2367,6 +2396,54 @@ export default function Journal({
                         : 'Create trip'}
               </Button>
             </form>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={selectedPhoto !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setGalleryIndex(null)
+            setViewerPhotos([])
+          }
+        }}
+      >
+        <DialogContent className="trip-photo-viewer" aria-describedby="trip-photo-description">
+          {selectedPhoto && (
+            <>
+              <DialogTitle>{selectedPhoto.entry.name}</DialogTitle>
+              <DialogDescription id="trip-photo-description">
+                {selectedPhoto.entry.note || selectedPhoto.entry.kind} · Photo{' '}
+                {(galleryIndex ?? 0) + 1} of {viewerPhotos.length}
+              </DialogDescription>
+              <JournalPhoto mediaId={selectedPhoto.mediaId} alt={selectedPhoto.entry.name} full />
+              {viewerPhotos.length > 1 && (
+                <nav className="trip-photo-viewer-nav" aria-label="Photo navigation">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setGalleryIndex(
+                        ((galleryIndex ?? 0) - 1 + viewerPhotos.length) % viewerPhotos.length,
+                      )
+                    }
+                    aria-label="Previous photo"
+                  >
+                    <ChevronLeft aria-hidden="true" /> Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setGalleryIndex(((galleryIndex ?? 0) + 1) % viewerPhotos.length)
+                    }
+                    aria-label="Next photo"
+                  >
+                    Next <ChevronRight aria-hidden="true" />
+                  </Button>
+                </nav>
+              )}
+            </>
           )}
         </DialogContent>
       </Dialog>

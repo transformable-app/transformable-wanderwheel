@@ -328,6 +328,7 @@ export interface User {
   roleNames?: string[] | null;
   freeTripsCreated?: number | null;
   freeTripReservation?: string | null;
+  freeAiPromptsUsed?: number | null;
   revenuecatId?: string | null;
   entitlements?: {
     tier?: ('free' | 'pro' | 'lifetime') | null;
@@ -8810,6 +8811,7 @@ export interface UsersSelect<T extends boolean = true> {
   roleNames?: T;
   freeTripsCreated?: T;
   freeTripReservation?: T;
+  freeAiPromptsUsed?: T;
   revenuecatId?: T;
   entitlements?:
     | T

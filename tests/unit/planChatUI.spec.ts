@@ -2,12 +2,23 @@ import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PlanChat } from '@/components/Journal/PlanChat'
-const mocks = vi.hoisted(() => ({ versions: vi.fn(), chat: vi.fn(), rollback: vi.fn() }))
+const mocks = vi.hoisted(() => {
+  class MobileError extends Error {
+    status: number
+    code: string
+    constructor(status: number, code: string) {
+      super(code)
+      this.status = status
+      this.code = code
+    }
+  }
+  return { versions: vi.fn(), chat: vi.fn(), rollback: vi.fn(), MobileError }
+})
 vi.mock('@/lib/wanderwheel/client', () => ({
   wanderwheel: () => ({
     trip: () => ({ planVersions: mocks.versions, chat: mocks.chat, rollback: mocks.rollback }),
   }),
-  MobileError: class extends Error {},
+  MobileError: mocks.MobileError,
 }))
 const original = {
   id: 'original',
@@ -78,4 +89,23 @@ it('requires an explicit restore action from the timeline', async () => {
   expect(mocks.rollback).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Restore plan' }))
   await waitFor(() => expect(mocks.rollback).toHaveBeenCalledWith('original', 1))
+})
+it('shows the upgrade message when the free prompt pool is exhausted', async () => {
+  mocks.chat.mockRejectedValue(new mocks.MobileError(402, 'FREE_PROMPT_LIMIT_REACHED'))
+  render(
+    createElement(PlanChat, {
+      tripId: 'trip',
+      revision: 1,
+      canEdit: true,
+      onChanged: vi.fn().mockResolvedValue(undefined),
+    }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /Plan with AI/ }))
+  await waitFor(() => expect(screen.queryByText('Loading plan history…')).toBeNull())
+  fireEvent.change(screen.getByLabelText('Ask Gemini to change your plan'), {
+    target: { value: 'Move my stop' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send plan change' }))
+  await waitFor(() => expect(screen.queryByText(/all five free AI prompts/)).toBeTruthy())
+  expect(screen.getByRole('link', { name: 'View pricing' })).toBeTruthy()
 })

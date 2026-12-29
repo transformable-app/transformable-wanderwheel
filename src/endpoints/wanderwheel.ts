@@ -39,6 +39,7 @@ import * as s from '@/lib/wanderwheel/schema'
 import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { getConfiguredPublicSiteURL } from '@/utilities/getURL'
 import {
+  FREE_AI_PROMPTS,
   FREE_MAX_TRIPS,
   FREE_LIFETIME_TRIPS,
   isWanderwheelPaidUser,
@@ -177,7 +178,7 @@ async function handle(req: PayloadRequest, action: string) {
       billingProducts: allowedWanderwheelProductsByPlan(),
       entitlements,
       isPro,
-      freeLimits: { trips: FREE_MAX_TRIPS },
+      freeLimits: { trips: FREE_MAX_TRIPS, aiPrompts: FREE_AI_PROMPTS },
     })
   }
   if (action === 'jellyfinNowPlaying') {
@@ -832,158 +833,186 @@ async function handle(req: PayloadRequest, action: string) {
     if (revision !== t.revision) fail(412, 'REVISION_CONFLICT')
     // Reserve additional history capacity for restores after the chat-edit limit.
     if (action === 'planChat' && chat.versions.length >= 40) fail(409, 'PLAN_VERSION_LIMIT')
-    const [{ docs: stops }, { docs: rides }] = await Promise.all([
-      payload.find({
-        ...opts,
-        collection: 'stops',
-        where: { trip: { equals: trip } },
-        pagination: false,
-      }),
-      payload.find({
-        ...opts,
-        collection: 'rides',
-        where: { trip: { equals: trip } },
-        pagination: false,
-      }),
-    ])
-    const current: PlanSnapshot = {
-      body: data,
-      stops: stops.map((stop) => ({
-        id: stop.id,
-        baseRevision: stop.revision,
-        revision: effectiveStop(stop).revision,
-        body: s.savedStop.parse(effectiveStop(stop).body),
-      })),
-    }
-    let next: PlanSnapshot
-    let message: string
-    let reply: string
-    if (action === 'planRollback') {
-      const { versionId } = z.strictObject({ versionId: z.uuid() }).parse(input)
-      const version = chat.versions.find((v) => v.id === versionId) ?? fail()
-      next = structuredClone(version.snapshot)
-      // Keep newly added stops and journal progress; never erase later manual work.
-      if (
-        next.stops.some(
-          (stop) =>
-            !current.stops.some(
-              (now) => now.id === stop.id && now.baseRevision === stop.baseRevision,
-            ),
-        )
+    // Free accounts have a lifetime allowance of AI prompts. The atomic
+    // reservation keeps concurrent requests from splitting the last slot, and a
+    // failed attempt releases it, mirroring the free-trip allowance.
+    const charged = action === 'planChat' && !paidUser
+    if (charged) {
+      const reserved = await db.users.updateOne(
+        {
+          _id: uid,
+          $or: [
+            { freeAiPromptsUsed: { $exists: false } },
+            { freeAiPromptsUsed: { $lt: FREE_AI_PROMPTS } },
+          ],
+        },
+        { $inc: { freeAiPromptsUsed: 1 } },
       )
-        fail(412, 'PLAN_ENTRIES_CHANGED')
-      next.stops.push(
-        ...current.stops.filter((stop) => !next.stops.some((old) => old.id === stop.id)),
-      )
-      next.body = {
-        ...next.body,
-        traveledDistanceM: data.traveledDistanceM,
-        status: data.status,
-        currentDayId: data.currentDayId,
-      }
-      message = 'Restore version ' + (chat.versions.indexOf(version) + 1)
-      reply = 'Restored the saved plan. Your logged activities are preserved.'
-    } else {
-      message = z.strictObject({ message: z.string().trim().min(1).max(2000) }).parse(input).message
-      try {
-        const result = await revisePlan(message, current, versionList(), req.signal)
-        if (!result.snapshot)
-          return json({ reply: result.reply, revision: t.revision, versions: versionList() })
-        next = result.snapshot
-        reply = result.reply
-      } catch (error) {
-        if (error instanceof GeminiError) fail(error.status, 'AI_UNAVAILABLE')
-        if (
-          error instanceof Error &&
-          ['PLAN_HISTORY_PROTECTED', 'PLAN_STOPS_PROTECTED', 'DATE_OUTSIDE_DAY'].includes(
-            error.message,
-          )
-        )
-          fail(422, 'UNSAFE_PLAN_CHANGE')
-        throw error
-      }
-    }
-    if (action === 'planRollback') {
-      const ridden = new Set(rides.map((r) => r.stop && id(r.stop)))
-      next.stops = next.stops.map((stop) => {
-        const now = current.stops.find((s) => s.id === stop.id)
-        return now && (now.body.visitedAt || ridden.has(now.id)) ? now : stop
-      })
+      if (!reserved.matchedCount) fail(402, 'FREE_PROMPT_LIMIT_REACHED')
     }
     try {
-      validatePlan(next, current)
-    } catch {
-      fail(422, 'UNSAFE_PLAN_CHANGE')
-    }
-    // Logged stops and ridden trails are immutable through AI and rollback.
-    const done = new Set(rides.map((r) => r.stop && id(r.stop)))
-    for (const old of current.stops) {
-      if (old.body.visitedAt || done.has(old.id)) {
-        const updated = next.stops.find((s) => s.id === old.id)
-        if (JSON.stringify(updated?.body) !== JSON.stringify(old.body))
+      const [{ docs: stops }, { docs: rides }] = await Promise.all([
+        payload.find({
+          ...opts,
+          collection: 'stops',
+          where: { trip: { equals: trip } },
+          pagination: false,
+        }),
+        payload.find({
+          ...opts,
+          collection: 'rides',
+          where: { trip: { equals: trip } },
+          pagination: false,
+        }),
+      ])
+      const current: PlanSnapshot = {
+        body: data,
+        stops: stops.map((stop) => ({
+          id: stop.id,
+          baseRevision: stop.revision,
+          revision: effectiveStop(stop).revision,
+          body: s.savedStop.parse(effectiveStop(stop).body),
+        })),
+      }
+      let next: PlanSnapshot
+      let message: string
+      let reply: string
+      if (action === 'planRollback') {
+        const { versionId } = z.strictObject({ versionId: z.uuid() }).parse(input)
+        const version = chat.versions.find((v) => v.id === versionId) ?? fail()
+        next = structuredClone(version.snapshot)
+        // Keep newly added stops and journal progress; never erase later manual work.
+        if (
+          next.stops.some(
+            (stop) =>
+              !current.stops.some(
+                (now) => now.id === stop.id && now.baseRevision === stop.baseRevision,
+              ),
+          )
+        )
+          fail(412, 'PLAN_ENTRIES_CHANGED')
+        next.stops.push(
+          ...current.stops.filter((stop) => !next.stops.some((old) => old.id === stop.id)),
+        )
+        next.body = {
+          ...next.body,
+          traveledDistanceM: data.traveledDistanceM,
+          status: data.status,
+          currentDayId: data.currentDayId,
+        }
+        message = 'Restore version ' + (chat.versions.indexOf(version) + 1)
+        reply = 'Restored the saved plan. Your logged activities are preserved.'
+      } else {
+        message = z.strictObject({ message: z.string().trim().min(1).max(2000) }).parse(input).message
+        try {
+          const result = await revisePlan(message, current, versionList(), req.signal)
+          if (!result.snapshot)
+            return json({ reply: result.reply, revision: t.revision, versions: versionList() })
+          next = result.snapshot
+          reply = result.reply
+        } catch (error) {
+          if (error instanceof GeminiError) fail(error.status, 'AI_UNAVAILABLE')
+          if (
+            error instanceof Error &&
+            ['PLAN_HISTORY_PROTECTED', 'PLAN_STOPS_PROTECTED', 'DATE_OUTSIDE_DAY'].includes(
+              error.message,
+            )
+          )
+            fail(422, 'UNSAFE_PLAN_CHANGE')
+          throw error
+        }
+      }
+      if (action === 'planRollback') {
+        const ridden = new Set(rides.map((r) => r.stop && id(r.stop)))
+        next.stops = next.stops.map((stop) => {
+          const now = current.stops.find((s) => s.id === stop.id)
+          return now && (now.body.visitedAt || ridden.has(now.id)) ? now : stop
+        })
+      }
+      try {
+        validatePlan(next, current)
+      } catch {
+        fail(422, 'UNSAFE_PLAN_CHANGE')
+      }
+      // Logged stops and ridden trails are immutable through AI and rollback.
+      const done = new Set(rides.map((r) => r.stop && id(r.stop)))
+      for (const old of current.stops) {
+        if (old.body.visitedAt || done.has(old.id)) {
+          const updated = next.stops.find((s) => s.id === old.id)
+          if (JSON.stringify(updated?.body) !== JSON.stringify(old.body))
+            fail(422, 'LOGGED_ACTIVITY_PROTECTED')
+        }
+      }
+      for (const ride of rides) {
+        const body = s.ride.parse(ride.body)
+        const day = next.body.days.find((d) => d.id === body.dayId)
+        if (!day || s.localDate(body.startedAt, day.timeZone) !== day.date)
           fail(422, 'LOGGED_ACTIVITY_PROTECTED')
       }
-    }
-    for (const ride of rides) {
-      const body = s.ride.parse(ride.body)
-      const day = next.body.days.find((d) => d.id === body.dayId)
-      if (!day || s.localDate(body.startedAt, day.timeZone) !== day.date)
-        fail(422, 'LOGGED_ACTIVITY_PROTECTED')
-    }
-    const routeChanged =
-      JSON.stringify([data.originPoint, data.days.map((d) => d.center)]) !==
-      JSON.stringify([next.body.originPoint, next.body.days.map((d) => d.center)])
-    if (routeChanged && action === 'planChat') {
-      const fetched = await tryFetchDirectionsRoute(
-        [next.body.originPoint, ...next.body.days.map((d) => d.center)],
-        { payload, signal: req.signal },
-      )
-      delete next.body.route
-      next.body.plannedDistanceM = fetched?.distanceM ?? 0
-      if (fetched) next.body.route = fetched.route
-    }
-    // All overlays and snapshots live on the trip: a single compare-and-set saves them together.
-    next.stops = next.stops.map((stop) => ({
-      ...stop,
-      revision: (revision + 1) * 1000000 + stop.baseRevision,
-    }))
-    const versions = [...chat.versions]
-    if (!versions.length || JSON.stringify(versions.at(-1)?.snapshot) !== JSON.stringify(current))
+      const routeChanged =
+        JSON.stringify([data.originPoint, data.days.map((d) => d.center)]) !==
+        JSON.stringify([next.body.originPoint, next.body.days.map((d) => d.center)])
+      if (routeChanged && action === 'planChat') {
+        const fetched = await tryFetchDirectionsRoute(
+          [next.body.originPoint, ...next.body.days.map((d) => d.center)],
+          { payload, signal: req.signal },
+        )
+        delete next.body.route
+        next.body.plannedDistanceM = fetched?.distanceM ?? 0
+        if (fetched) next.body.route = fetched.route
+      }
+      // All overlays and snapshots live on the trip: a single compare-and-set saves them together.
+      next.stops = next.stops.map((stop) => ({
+        ...stop,
+        revision: (revision + 1) * 1000000 + stop.baseRevision,
+      }))
+      const versions = [...chat.versions]
+      if (!versions.length || JSON.stringify(versions.at(-1)?.snapshot) !== JSON.stringify(current))
+        versions.push({
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          source: 'original',
+          message: '',
+          reply: 'Saved plan before this change',
+          snapshot: current,
+        })
       versions.push({
         id: randomUUID(),
         createdAt: new Date().toISOString(),
-        source: 'original',
-        message: '',
-        reply: 'Saved plan before this change',
-        snapshot: current,
+        source: action === 'planRollback' ? 'rollback' : 'gemini',
+        message,
+        reply,
+        snapshot: next,
       })
-    versions.push({
-      id: randomUUID(),
-      createdAt: new Date().toISOString(),
-      source: action === 'planRollback' ? 'rollback' : 'gemini',
-      message,
-      reply,
-      snapshot: next,
-    })
-    if (versions.length > 200 || Buffer.byteLength(JSON.stringify(versions)) > 8000000)
-      fail(409, 'PLAN_VERSION_LIMIT')
-    await conditional(
-      'trips',
-      trip,
-      revision,
-      { body: next.body, planChat: { stops: next.stops, versions } },
-      managerFilter,
-    )
-    void maybeQueueTripEnrichment(
-      req,
-      trip,
-      next.body.days.map((d) => d.center),
-    )
-    return json({
-      reply,
-      revision: revision + 1,
-      versions: versions.map(({ snapshot: _snapshot, ...v }) => v),
-    })
+      if (versions.length > 200 || Buffer.byteLength(JSON.stringify(versions)) > 8000000)
+        fail(409, 'PLAN_VERSION_LIMIT')
+      await conditional(
+        'trips',
+        trip,
+        revision,
+        { body: next.body, planChat: { stops: next.stops, versions } },
+        managerFilter,
+      )
+      void maybeQueueTripEnrichment(
+        req,
+        trip,
+        next.body.days.map((d) => d.center),
+      )
+      return json({
+        reply,
+        revision: revision + 1,
+        versions: versions.map(({ snapshot: _snapshot, ...v }) => v),
+      })
+    } catch (error) {
+      if (charged) {
+        try {
+          await db.users.updateOne({ _id: uid }, { $inc: { freeAiPromptsUsed: -1 } })
+        } catch {
+          // Releasing the slot is best-effort; the original failure wins.
+        }
+      }
+      throw error
+    }
   }
   const dayFor = (key: unknown) => data.days.find((d) => d.id === key) ?? fail(422, 'INVALID_DAY')
   const people = [id(t.creator), ...(t.members ?? []).map((m) => id(m.user))]
@@ -1393,6 +1422,59 @@ async function handle(req: PayloadRequest, action: string) {
     if (times.some((at) => at && s.localDate(at, day.timeZone) !== day.date))
       fail(422, 'DATE_OUTSIDE_DAY')
   }
+  // Deleting a photo removes it from the entry and deletes the file. The media
+  // collection denies Customer deletes, so this is the only authorized path; the
+  // ownership check is the entry that still references the file.
+  async function deleteEntryMedia(collection: 'stops' | 'rides', key: string, mediaId: string) {
+    let record
+    if (collection === 'stops') {
+      record = await existing(key)
+    } else {
+      record = await payload.findByID({ ...opts, collection, id: key, disableErrors: true })
+      if (!record || id(record.trip) !== trip) fail()
+    }
+    const rawMediaIds = (record.body as { mediaIds?: unknown }).mediaIds
+    const attached: string[] = Array.isArray(rawMediaIds)
+      ? rawMediaIds.filter((m): m is string => typeof m === 'string')
+      : []
+    if (!attached.includes(mediaId)) fail(404, 'MEDIA_NOT_ATTACHED')
+    const mediaIds = attached.filter((m) => m !== mediaId)
+    if (collection === 'stops') {
+      const overlay = chat.stops.find((stop) => stop.id === record.id && stop.revision === record.revision)
+      if (overlay) {
+        if (expected() !== record.revision) fail(412, 'REVISION_CONFLICT')
+        const body = { ...(record.body as object), mediaIds }
+        const revision = (t.revision + 1) * 1000000 + overlay.baseRevision
+        const stops = chat.stops.map((stop) =>
+          stop.id === record.id ? { ...stop, body, revision } : stop,
+        )
+        await conditional('trips', trip, t.revision, { planChat: { ...chat, stops } })
+      } else {
+        await conditional(
+          'stops',
+          record.id,
+          expected(),
+          { body: { ...(record.body as object), mediaIds } },
+          { trip },
+        )
+      }
+    } else {
+      await conditional(
+        'rides',
+        record.id,
+        expected(),
+        { body: { ...(record.body as object), mediaIds } },
+        { trip },
+      )
+    }
+    await payload.delete({ collection: 'media', id: mediaId, overrideAccess: true, req })
+    return new Response(null, { status: 204 })
+  }
+  if (action === 'stopMediaDelete' || action === 'rideMediaDelete') {
+    const key = objectId.parse(p.key)
+    const mediaId = objectId.parse(p.media)
+    return deleteEntryMedia(action === 'stopMediaDelete' ? 'stops' : 'rides', key, mediaId)
+  }
   if (action === 'ride') {
     const body = s.ride.parse(input)
     await validateMedia(body.mediaIds)
@@ -1534,9 +1616,11 @@ const routes: [Endpoint['method'], string, string][] = [
   ['post', base + '/rides', 'ride'],
   ['patch', base + '/rides/:key', 'rideEdit'],
   ['delete', base + '/rides/:key', 'rideDelete'],
+  ['delete', base + '/rides/:key/media/:media', 'rideMediaDelete'],
   ['post', base + '/stops', 'stop'],
   ['patch', base + '/stops/:key', 'stopEdit'],
   ['delete', base + '/stops/:key', 'stopDelete'],
+  ['delete', base + '/stops/:key/media/:media', 'stopMediaDelete'],
   ['get', base + '/suggest-stops', 'suggestStops'],
   ['post', base + '/days/:day/suggest-trails', 'suggestTrails'],
   ['get', base + '/days/:day/briefing', 'briefing'],

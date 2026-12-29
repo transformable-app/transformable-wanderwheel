@@ -203,6 +203,7 @@ type TripContextValue = {
   routeDetails?: string
   dayIndex: number
   setDayIndex: (i: number) => void
+  previewDay: (index: number) => Promise<TimelineItem[]>
   timeline: TimelineItem[]
   demoDiscoveries: DemoDiscovery[]
   isDemo: boolean
@@ -234,6 +235,9 @@ type TripContextValue = {
   deleteRide: (id: string, revision: number) => Promise<void>
   geocode: (query: string) => Promise<PlaceMatch[]>
   uploadMedia: (uri: string, filename: string, mimeType?: string) => Promise<string>
+  getMediaURL: (id: string) => Promise<{ thumbnail: string; full: string } | null>
+  deleteStopMedia: (id: string, mediaId: string, revision: number) => Promise<void>
+  deleteRideMedia: (id: string, mediaId: string, revision: number) => Promise<void>
 }
 
 const TripContext = createContext<TripContextValue>({
@@ -252,6 +256,7 @@ const TripContext = createContext<TripContextValue>({
   routeDetails: undefined,
   dayIndex: 1,
   setDayIndex: () => {},
+  previewDay: async () => [],
   timeline: sampleTimeline,
   demoDiscoveries: [],
   isDemo: true,
@@ -283,6 +288,9 @@ const TripContext = createContext<TripContextValue>({
   deleteRide: async () => {},
   geocode: async () => [],
   uploadMedia: async () => '',
+  getMediaURL: async () => null,
+  deleteStopMedia: async () => {},
+  deleteRideMedia: async () => {},
 })
 
 export function TripProvider({ children }: { children: React.ReactNode }) {
@@ -685,6 +693,30 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     prefetchOtherDays,
   ])
 
+  // Itinerary can inspect another day without switching the active journal or tracking day.
+  const previewDay = useCallback(async (index: number): Promise<TimelineItem[]> => {
+    const day = days[index]
+    if (!day) return []
+    if (isDemo) {
+      return demoTimelineRef.current?.filter((item) => !item.dayId || item.dayId === day.id)
+        ?? (index === 1 ? sampleTimeline : [])
+    }
+    if (!tripId || !cacheScope) return []
+    const prefetched = dayCacheRef.current.get(day.id)
+    if (prefetched) return prefetched
+    if (serverOrigin && token) {
+      try {
+        const client = createApiClient(serverOrigin, async () => token)
+        const result = await client.trip(tripId).day(day.id)
+        return result.timeline as TimelineItem[]
+      } catch (error) {
+        if (!isTransientError(error)) throw error
+      }
+    }
+    const cached = await cacheStorage.get<CachedDayPayload>(cacheKeys.day(cacheScope, tripId, day.id))
+    return cached?.value.timeline ?? []
+  }, [days, isDemo, tripId, cacheScope, serverOrigin, token])
+
   const setDayIndex = useCallback(
     (nextIndex: number) => {
       setDayIndexState(nextIndex)
@@ -998,6 +1030,80 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     [isDemo, getClient],
   )
 
+  const getMediaURL = useCallback(async (id: string) => {
+    if (isDemo || !serverOrigin || !token) return null
+    const base = serverOrigin.replace(/\/$/, '') + '/'
+    const response = await fetch(base + 'api/media/' + encodeURIComponent(id) + '?depth=0', {
+      headers: { Authorization: `JWT ${token}` },
+    })
+    if (!response.ok) return null
+    const media: {
+      url?: string
+      sizes?: Partial<Record<'thumbnail' | 'large' | 'xlarge', { url?: string }>>
+    } = await response.json()
+    const path = media.sizes?.xlarge?.url || media.sizes?.large?.url || media.url
+    if (!path) return null
+    return {
+      full: new URL(path, base).href,
+      thumbnail: new URL(media.sizes?.thumbnail?.url || path, base).href,
+    }
+  }, [isDemo, serverOrigin, token])
+
+  const deleteStopMedia = useCallback(
+    async (id: string, mediaId: string, revision: number) => {
+      if (isDemo) {
+        setTimeline((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  mediaIds: (item.mediaIds ?? []).filter((m) => m !== mediaId),
+                  revision: (item.revision ?? 1) + 1,
+                }
+              : item,
+          ),
+        )
+        return
+      }
+      if (!tripId) throw new Error('No active trip selected.')
+      await getClient().trip(tripId).deleteStopMedia(id, mediaId, revision)
+      await refresh()
+    },
+    [isDemo, tripId, getClient, refresh],
+  )
+
+  const deleteRideMedia = useCallback(
+    async (id: string, mediaId: string, revision: number) => {
+      if (isDemo) {
+        demoTimelineRef.current = (demoTimelineRef.current ?? []).map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                mediaIds: (item.mediaIds ?? []).filter((m) => m !== mediaId),
+                revision: (item.revision ?? 1) + 1,
+              }
+            : item,
+        )
+        setTimeline((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  mediaIds: (item.mediaIds ?? []).filter((m) => m !== mediaId),
+                  revision: (item.revision ?? 1) + 1,
+                }
+              : item,
+          ),
+        )
+        return
+      }
+      if (!tripId) throw new Error('No active trip selected.')
+      await getClient().trip(tripId).deleteRideMedia(id, mediaId, revision)
+      await refresh()
+    },
+    [isDemo, tripId, getClient, refresh],
+  )
+
   const selectTrip = useCallback(
     async (id: string) => {
       if (isDemo) return
@@ -1195,6 +1301,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         routeDetails,
         dayIndex,
         setDayIndex,
+        previewDay,
         timeline,
         demoDiscoveries,
         isDemo,
@@ -1224,6 +1331,9 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         deleteRide,
         geocode,
         uploadMedia,
+        getMediaURL,
+        deleteStopMedia,
+        deleteRideMedia,
       }}
     >
       {children}

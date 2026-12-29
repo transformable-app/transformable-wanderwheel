@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Alert,
+  useWindowDimensions,
+  Image,
   KeyboardAvoidingView,
+  FlatList,
   Modal,
   Platform,
   ScrollView,
@@ -25,6 +29,7 @@ import {
   X,
 } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { fonts } from '@/theme/tokens'
 import { useTrip, type PlaceMatch } from '@/lib/TripContext'
 import { buildZonedInstant } from '@/lib/buildZonedInstant'
@@ -82,6 +87,7 @@ function makeClientId(): string {
 
 export function TripModals({ modal, onChangeModal }: Props) {
   const { colors } = useTheme()
+  const insets = useSafeAreaInsets()
   const {
     days,
     dayIndex,
@@ -97,6 +103,9 @@ export function TripModals({ modal, onChangeModal }: Props) {
     deleteRide,
     geocode,
     uploadMedia,
+    getMediaURL,
+    deleteStopMedia,
+    deleteRideMedia,
     setRideActive,
   } = useTrip()
 
@@ -116,6 +125,15 @@ export function TripModals({ modal, onChangeModal }: Props) {
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { width: pageWidth } = useWindowDimensions()
+  const [photoURLs, setPhotoURLs] = useState<Array<Awaited<ReturnType<typeof getMediaURL>>>>([])
+  const [viewingPhoto, setViewingPhoto] = useState<number | null>(null)
+  const closingViewer = useRef(false)
+
+  function closePhotoViewer() {
+    closingViewer.current = true
+    setViewingPhoto(null)
+  }
 
   // Ride timer state
   const [timerStart, setTimerStart] = useState<number | undefined>(undefined)
@@ -209,6 +227,18 @@ export function TripModals({ modal, onChangeModal }: Props) {
       clearTimeout(handle)
     }
   }, [name, showPlaceSearch, geocode])
+
+  useEffect(() => {
+    let cancelled = false
+    setPhotoURLs([])
+    setViewingPhoto(null)
+    const ids = modal?.kind === 'details' ? modal.item?.mediaIds ?? [] : []
+    if (ids.length === 0 || isDemo) return
+    Promise.all(ids.map((id) => getMediaURL(id).catch(() => null))).then((urls) => {
+      if (!cancelled) setPhotoURLs(urls)
+    })
+    return () => { cancelled = true }
+  }, [modal?.kind, modal?.item?.id, modal?.item?.mediaIds, isDemo, getMediaURL])
 
   const modalTitle = useMemo(() => {
     if (!modal) return ''
@@ -381,6 +411,48 @@ export function TripModals({ modal, onChangeModal }: Props) {
     }
   }
 
+  function confirmDeletePhoto(mediaId: string) {
+    Alert.alert(
+      'Delete photo?',
+      'This photo will be permanently removed from this entry. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => void handleDeletePhoto(mediaId),
+        },
+      ],
+    )
+  }
+
+  async function handleDeletePhoto(mediaId: string) {
+    if (!item || item.revision === undefined) return
+    setError(null)
+    setBusy(true)
+    try {
+      const mediaIds = (item.mediaIds ?? []).filter((m) => m !== mediaId)
+      if (item.kind === 'ride') {
+        await deleteRideMedia(item.id, mediaId, item.revision)
+      } else {
+        await deleteStopMedia(item.id, mediaId, item.revision)
+      }
+      const deletedIndex = (item.mediaIds ?? []).indexOf(mediaId)
+      if (viewingPhoto !== null && deletedIndex >= 0) {
+        if (viewingPhoto === deletedIndex) closePhotoViewer()
+        else if (viewingPhoto > deletedIndex) setViewingPhoto(viewingPhoto - 1)
+      }
+      onChangeModal({
+        kind: 'details',
+        item: { ...item, mediaIds, revision: item.revision + 1 },
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete photo.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleDelete() {
     if (!item) return
     setError(null)
@@ -411,11 +483,17 @@ export function TripModals({ modal, onChangeModal }: Props) {
       visible={!!modal}
       animationType="slide"
       transparent
-      onRequestClose={() => !busy && onChangeModal(null)}
+      onRequestClose={() => {
+        if (viewingPhoto !== null) closePhotoViewer()
+        else if (!busy) onChangeModal(null)
+      }}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.backdrop}
+        pointerEvents={viewingPhoto !== null ? 'none' : 'auto'}
+        accessibilityElementsHidden={viewingPhoto !== null}
+        importantForAccessibility={viewingPhoto !== null ? 'no-hide-descendants' : 'auto'}
       >
         <View style={[styles.sheet, { backgroundColor: colors.paper, borderColor: colors.rule }]}>
           <View style={[styles.header, { borderBottomColor: colors.rule }]}>
@@ -474,9 +552,54 @@ export function TripModals({ modal, onChangeModal }: Props) {
                 )}
 
                 {!!item.mediaIds?.length && (
-                  <Text style={[styles.metaText, { color: colors.dim, fontFamily: fonts.body }]}>
-                    {item.mediaIds.length} attached photo(s)
-                  </Text>
+                  <View style={styles.gallerySection}>
+                    <Text style={[styles.metaText, { color: colors.dim, fontFamily: fonts.body }]}>
+                      Photos · {item.mediaIds.length}
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryRow}>
+                      {item.mediaIds.map((id, index) => {
+                        const photo = photoURLs[index]
+                        return (
+                          <View key={`${id}-${index}`} style={styles.photoThumbWrap}>
+                            <TouchableOpacity
+                              accessibilityRole="imagebutton"
+                              accessibilityLabel={`View photo ${index + 1} of ${item.mediaIds?.length ?? 0}`}
+                              disabled={!photo}
+                              onPress={() => {
+                                closingViewer.current = false
+                                setViewingPhoto(index)
+                              }}
+                              style={[styles.photoThumb, { backgroundColor: colors.surface, borderColor: colors.rule }]}
+                            >
+                              {photo ? (
+                                <Image
+                                  source={{ uri: photo.thumbnail }}
+                                  style={styles.photoThumbImage}
+                                  onError={() => setPhotoURLs((current) => current.map((value, i) =>
+                                    i !== index || value !== photo ? value :
+                                      photo.thumbnail === photo.full ? null : { ...photo, thumbnail: photo.full }
+                                  ))}
+                                />
+                              ) : photo === null || isDemo ? (
+                                <Text style={{ color: colors.dim }}>Unavailable</Text>
+                              ) : <ActivityIndicator color={colors.rust} />}
+                            </TouchableOpacity>
+                            {canEdit && !isDemo && item.revision !== undefined && (
+                              <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={`Delete photo ${index + 1}`}
+                                disabled={busy}
+                                onPress={() => confirmDeletePhoto(id)}
+                                style={styles.photoDeleteBadge}
+                              >
+                                <Trash2 size={12} color="#ffffff" />
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        )
+                      })}
+                    </ScrollView>
+                  </View>
                 )}
 
                 {canEdit && !isDemo && item.revision !== undefined && (
@@ -833,6 +956,51 @@ export function TripModals({ modal, onChangeModal }: Props) {
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      {viewingPhoto !== null && photoURLs.length > 0 && (
+        <View style={styles.viewerBackdrop} accessibilityViewIsModal>
+          <View style={[styles.viewerHeader, { paddingTop: insets.top + 8 }]}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Close photo viewer"
+              onPress={closePhotoViewer}
+              style={styles.viewerClose}
+            >
+              <X size={23} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
+          <FlatList
+            key={pageWidth}
+            style={styles.viewerList}
+            data={photoURLs}
+            horizontal
+            pagingEnabled
+            initialScrollIndex={viewingPhoto ?? 0}
+            getItemLayout={(_, index) => ({ length: pageWidth, offset: pageWidth * index, index })}
+            onMomentumScrollEnd={(event) => {
+              if (!closingViewer.current && viewingPhoto !== null) {
+                setViewingPhoto(Math.round(event.nativeEvent.contentOffset.x / pageWidth))
+              }
+            }}
+            keyExtractor={(_, index) => String(index)}
+            showsHorizontalScrollIndicator={false}
+            renderItem={({ item: photo, index }) => (
+              <View style={[styles.viewerPage, { width: pageWidth }]}>
+                {photo ? (
+                  <Image
+                    source={{ uri: photo.full }}
+                    resizeMode="contain"
+                    style={styles.viewerImage}
+                    onError={() => setPhotoURLs((current) => current.map((value, i) =>
+                      i === index && value === photo ? null : value
+                    ))}
+                  />
+                ) : <Text style={{ color: '#fff' }}>Photo unavailable</Text>}
+              </View>
+            )}
+          />
+          <Text style={styles.viewerCount}>{(viewingPhoto ?? 0) + 1} / {photoURLs.length}</Text>
+        </View>
+      )}
     </Modal>
   )
 }
@@ -880,6 +1048,29 @@ const styles = StyleSheet.create({
   sectionGap: {
     gap: 14,
   },
+  gallerySection: { gap: 9 },
+  galleryRow: { gap: 9, paddingVertical: 2 },
+  photoThumbWrap: { position: 'relative' },
+  photoThumb: { width: 82, height: 82, borderRadius: 10, borderWidth: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  photoThumbImage: { width: '100%', height: '100%' },
+  photoDeleteBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.96)', zIndex: 10 },
+  viewerHeader: { paddingBottom: 8, flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20 },
+  viewerList: { flex: 1 },
+  viewerPage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  viewerImage: { width: '100%', height: '78%' },
+  viewerClose: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
+  viewerCount: { position: 'absolute', bottom: 38, alignSelf: 'center', color: '#ffffff', fontSize: 14, fontWeight: '600' },
   errorBox: {
     padding: 12,
     borderRadius: 10,

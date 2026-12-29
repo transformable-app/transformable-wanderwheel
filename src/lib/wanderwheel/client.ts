@@ -64,7 +64,7 @@ export type MobileSession = {
   billingProducts?: WanderwheelBillingProducts
   entitlements?: UserEntitlements
   isPro?: boolean
-  freeLimits?: { trips: number }
+  freeLimits?: { trips: number; aiPrompts: number }
 }
 export function wanderwheel(
   origin: string,
@@ -296,8 +296,22 @@ export function wanderwheel(
           request<void>(path + '/days/' + segment(key), 'DELETE', undefined, rev),
         deleteStop: (key: string, rev: number) =>
           request<void>(path + '/stops/' + segment(key), 'DELETE', undefined, rev),
+        deleteStopMedia: (key: string, mediaId: string, rev: number) =>
+          request<void>(
+            path + '/stops/' + segment(key) + '/media/' + segment(mediaId),
+            'DELETE',
+            undefined,
+            rev,
+          ),
         deleteRide: (key: string, rev: number) =>
           request<void>(path + '/rides/' + segment(key), 'DELETE', undefined, rev),
+        deleteRideMedia: (key: string, mediaId: string, rev: number) =>
+          request<void>(
+            path + '/rides/' + segment(key) + '/media/' + segment(mediaId),
+            'DELETE',
+            undefined,
+            rev,
+          ),
         planVersions: () =>
           request<{ revision: number; versions: PlanVersion[] }>(path + '/plan/versions'),
         chat: (message: string, revision: number) =>

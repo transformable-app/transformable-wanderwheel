@@ -32,3 +32,12 @@ Directions helper, clearing stale geometry when Directions is unavailable.
 Chat edits stop after 40 saved snapshots; additional capacity is reserved for
 restores (up to 200 snapshots total). Snapshot storage is limited to 8 MB to
 stay below MongoDB's document limit. Versions are never silently discarded.
+
+Free accounts have a lifetime allowance of five AI prompts. Each prompt is
+atomically reserved on the user document (`freeAiPromptsUsed`) before Gemini
+is invoked, and a request that fails before saving releases its slot, so
+failed attempts and retries do not consume the allowance. Question-only
+replies that are answered count as usage. When the pool is exhausted the API
+responds 402 `FREE_PROMPT_LIMIT_REACHED` and clients direct the user to
+upgrade. Rollbacks and version browsing never consume prompts, and paid
+accounts are unlimited.

@@ -30,7 +30,6 @@ export function PlanChat({ tripId, routeDetails, revision, canEdit, onChanged }:
         if (active) {
           setVersions(result.versions)
           setRevision(result.revision)
-          setError('')
         }
       })
       .catch(() => {
@@ -79,9 +78,11 @@ export function PlanChat({ tripId, routeDetails, revision, canEdit, onChanged }:
             ? 'Gemini is unavailable. Your plan has not changed; you can still restore a saved version.'
             : code === 'PLAN_VERSION_LIMIT'
               ? 'This trip has reached its saved-version limit. Your plan has not changed.'
-              : code === 'LOGGED_ACTIVITY_PROTECTED' || code === 'UNSAFE_PLAN_CHANGE'
-                ? 'That change conflicts with saved activities or dates. Try a more specific request.'
-                : 'Could not save the change. Reopen version history to check the current plan before retrying.',
+              : code === 'FREE_PROMPT_LIMIT_REACHED'
+                ? 'You’ve used all five free AI prompts. Upgrade on /pricing for unlimited AI planning.'
+                : code === 'LOGGED_ACTIVITY_PROTECTED' || code === 'UNSAFE_PLAN_CHANGE'
+                  ? 'That change conflicts with saved activities or dates. Try a more specific request.'
+                  : 'Could not save the change. Reopen version history to check the current plan before retrying.',
       )
     } finally {
       setBusy(false)
@@ -235,7 +236,8 @@ export function PlanChat({ tripId, routeDetails, revision, canEdit, onChanged }:
           </div>
           {error && (
             <p className="plan-chat-error" role="alert">
-              {error}
+              {error}{' '}
+              {error.includes('Upgrade') && <a href="/pricing">View pricing</a>}
             </p>
           )}
           {tab === 'chat' &&
