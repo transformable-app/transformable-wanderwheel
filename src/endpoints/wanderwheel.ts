@@ -874,6 +874,11 @@ async function handle(req: PayloadRequest, action: string) {
           body: s.savedStop.parse(effectiveStop(stop).body),
         })),
       }
+      const ridden = new Set(
+        rides.flatMap((ride) => [ride.stop && id(ride.stop), s.ride.parse(ride.body).stopId]),
+      )
+      const protectedStop = (stop: PlanSnapshot['stops'][number]) =>
+        Boolean(stop.body.visitedAt || stop.body.mediaIds?.length || ridden.has(stop.id))
       let next: PlanSnapshot
       let message: string
       let reply: string
@@ -881,18 +886,33 @@ async function handle(req: PayloadRequest, action: string) {
         const { versionId } = z.strictObject({ versionId: z.uuid() }).parse(input)
         const version = chat.versions.find((v) => v.id === versionId) ?? fail()
         next = structuredClone(version.snapshot)
-        // Keep newly added stops and journal progress; never erase later manual work.
-        if (
-          next.stops.some(
-            (stop) =>
-              !current.stops.some(
-                (now) => now.id === stop.id && now.baseRevision === stop.baseRevision,
-              ),
-          )
-        )
-          fail(412, 'PLAN_ENTRIES_CHANGED')
+        // Undo planner additions and replay removals through the selected version. Preserve later manual entries and activity.
+        const removable = new Set<string>()
+        const aiRemoved = new Set<string>()
+        for (const [index, saved] of chat.versions.entries()) {
+          if (!index || saved.source === 'original') continue
+          const before = new Set(chat.versions[index - 1].snapshot.stops.map((s) => s.id))
+          for (const stop of saved.snapshot.stops) {
+            if (!before.delete(stop.id) && saved.source === 'gemini') removable.add(stop.id)
+          }
+          for (const key of before) {
+            aiRemoved.add(key)
+            if (index <= chat.versions.indexOf(version)) removable.add(key)
+          }
+        }
+        for (const stop of next.stops) {
+          const now = current.stops.find((s) => s.id === stop.id)
+          if (now ? now.baseRevision !== stop.baseRevision : !aiRemoved.has(stop.id))
+            fail(412, 'PLAN_ENTRIES_CHANGED')
+          if (!now) delete stop.body.mediaIds
+          else stop.body.mediaIds = now.body.mediaIds
+        }
         next.stops.push(
-          ...current.stops.filter((stop) => !next.stops.some((old) => old.id === stop.id)),
+          ...current.stops.filter(
+            (stop) =>
+              !next.stops.some((old) => old.id === stop.id) &&
+              (!removable.has(stop.id) || protectedStop(stop)),
+          ),
         )
         next.body = {
           ...next.body,
@@ -903,9 +923,17 @@ async function handle(req: PayloadRequest, action: string) {
         message = 'Restore version ' + (chat.versions.indexOf(version) + 1)
         reply = 'Restored the saved plan. Your logged activities are preserved.'
       } else {
-        message = z.strictObject({ message: z.string().trim().min(1).max(2000) }).parse(input).message
+        message = z
+          .strictObject({ message: z.string().trim().min(1).max(2000) })
+          .parse(input).message
         try {
-          const result = await revisePlan(message, current, versionList(), req.signal)
+          const result = await revisePlan(
+            message,
+            current,
+            versionList(),
+            req.signal,
+            current.stops.filter(protectedStop).map((stop) => stop.id),
+          )
           if (!result.snapshot)
             return json({ reply: result.reply, revision: t.revision, versions: versionList() })
           next = result.snapshot
@@ -923,21 +951,27 @@ async function handle(req: PayloadRequest, action: string) {
         }
       }
       if (action === 'planRollback') {
-        const ridden = new Set(rides.map((r) => r.stop && id(r.stop)))
         next.stops = next.stops.map((stop) => {
           const now = current.stops.find((s) => s.id === stop.id)
           return now && (now.body.visitedAt || ridden.has(now.id)) ? now : stop
         })
       }
+      const added = next.stops.filter((stop) => !current.stops.some((old) => old.id === stop.id))
+      const removed = current.stops.filter(
+        (stop) => !next.stops.some((item) => item.id === stop.id),
+      )
+      if (removed.some(protectedStop)) fail(422, 'LOGGED_ACTIVITY_PROTECTED')
       try {
-        validatePlan(next, current)
+        validatePlan(
+          next,
+          action === 'planRollback' ? { ...current, stops: [...current.stops, ...added] } : current,
+        )
       } catch {
         fail(422, 'UNSAFE_PLAN_CHANGE')
       }
       // Logged stops and ridden trails are immutable through AI and rollback.
-      const done = new Set(rides.map((r) => r.stop && id(r.stop)))
       for (const old of current.stops) {
-        if (old.body.visitedAt || done.has(old.id)) {
+        if (old.body.visitedAt || ridden.has(old.id)) {
           const updated = next.stops.find((s) => s.id === old.id)
           if (JSON.stringify(updated?.body) !== JSON.stringify(old.body))
             fail(422, 'LOGGED_ACTIVITY_PROTECTED')
@@ -961,7 +995,7 @@ async function handle(req: PayloadRequest, action: string) {
         next.body.plannedDistanceM = fetched?.distanceM ?? 0
         if (fetched) next.body.route = fetched.route
       }
-      // All overlays and snapshots live on the trip: a single compare-and-set saves them together.
+      for (const stop of added) stop.baseRevision ||= 1
       next.stops = next.stops.map((stop) => ({
         ...stop,
         revision: (revision + 1) * 1000000 + stop.baseRevision,
@@ -986,13 +1020,55 @@ async function handle(req: PayloadRequest, action: string) {
       })
       if (versions.length > 200 || Buffer.byteLength(JSON.stringify(versions)) > 8000000)
         fail(409, 'PLAN_VERSION_LIMIT')
-      await conditional(
-        'trips',
-        trip,
-        revision,
-        { body: next.body, planChat: { stops: next.stops, versions } },
-        managerFilter,
-      )
+      const fields = { body: next.body, planChat: { stops: next.stops, versions } }
+      if (!added.length && !removed.length) {
+        await conditional('trips', trip, revision, fields, managerFilter)
+      } else {
+        const started = await initTransaction(req)
+        try {
+          const transaction = await req.transactionID
+          const session =
+            transaction == null ? undefined : (payload.db as MongooseAdapter).sessions[transaction]
+          if (!session) fail(503, 'TRANSACTION_REQUIRED')
+          const saved = await db.trips.updateOne(
+            { _id: trip, revision, ...managerFilter },
+            { $set: fields, $inc: { revision: 1 } },
+            { session },
+          )
+          if (!saved.matchedCount) fail(412, 'REVISION_CONFLICT')
+          for (const stop of removed) {
+            const deleted = await db.stops.deleteOne(
+              { _id: stop.id, trip, revision: stop.baseRevision },
+              { session },
+            )
+            if (!deleted.deletedCount) fail(412, 'PLAN_ENTRIES_CHANGED')
+            if (
+              await db.rides
+                .exists({ trip, $or: [{ stop: stop.id }, { 'body.stopId': stop.id }] })
+                .session(session)
+            )
+              fail(422, 'LOGGED_ACTIVITY_PROTECTED')
+          }
+          if (added.length)
+            await db.stops.create(
+              added.map((stop) => ({
+                _id: stop.id,
+                trip,
+                creator: uid,
+                revision: stop.baseRevision,
+                ...request(randomUUID(), stop.body),
+                body: stop.body,
+                dayId: stop.body.dayId,
+                at: stop.body.scheduledAt,
+              })),
+              { session, ordered: true },
+            )
+          if (started) await commitTransaction(req)
+        } catch (error) {
+          if (started) await killTransaction(req)
+          throw error
+        }
+      }
       void maybeQueueTripEnrichment(
         req,
         trip,
@@ -1481,30 +1557,50 @@ async function handle(req: PayloadRequest, action: string) {
     validateDay(body.dayId, body.startedAt)
     const key = request(body.clientId, body)
     const result = await once('rides', key, async () => {
-      if (body.stopId) {
-        const linked = s.savedStop.parse((await existing(body.stopId)).body)
-        if (
-          linked.kind !== 'trail' ||
-          linked.dayId !== body.dayId ||
-          linked.discoveryId !== body.discoveryId
-        )
+      const started = body.stopId && (await initTransaction(req))
+      try {
+        if (body.stopId) {
+          // Serialize ride attachment with AI deletion of the same stop.
+          const transaction = await req.transactionID
+          const session =
+            transaction == null ? undefined : (payload.db as MongooseAdapter).sessions[transaction]
+          if (session) {
+            const locked = await db.stops.updateOne(
+              { _id: body.stopId, trip },
+              { $currentDate: { updatedAt: true } },
+              { session, timestamps: false },
+            )
+            if (!locked.matchedCount) fail(422, 'INVALID_TRAIL')
+          }
+          const linked = s.savedStop.parse((await existing(body.stopId)).body)
+          if (
+            linked.kind !== 'trail' ||
+            linked.dayId !== body.dayId ||
+            linked.discoveryId !== body.discoveryId
+          )
+            fail(422, 'INVALID_TRAIL')
+        } else if (body.discoveryId && (await discovery(body.discoveryId)).kind !== 'trail')
           fail(422, 'INVALID_TRAIL')
-      } else if (body.discoveryId && (await discovery(body.discoveryId)).kind !== 'trail')
-        fail(422, 'INVALID_TRAIL')
-      return payload.create({
-        ...opts,
-        collection: 'rides',
-        data: {
-          revision: 1,
-          ...key,
-          creator: uid,
-          trip,
-          body,
-          dayId: body.dayId,
-          at: body.startedAt,
-          stop: body.stopId,
-        },
-      })
+        const ride = await payload.create({
+          ...opts,
+          collection: 'rides',
+          data: {
+            revision: 1,
+            ...key,
+            creator: uid,
+            trip,
+            body,
+            dayId: body.dayId,
+            at: body.startedAt,
+            stop: body.stopId,
+          },
+        })
+        if (started) await commitTransaction(req)
+        return ride
+      } catch (error) {
+        if (started) await killTransaction(req)
+        throw error
+      }
     })
     return json(serializeRide(result), 201)
   }

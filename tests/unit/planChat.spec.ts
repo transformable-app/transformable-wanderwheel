@@ -120,3 +120,15 @@ it('rejects setting a new or changed day date in the past', async () => {
     }).success,
   ).toBe(true)
 })
+
+it('assigns journal IDs to new stops and allows removal of an unprotected stop', async () => {
+  const body = { ...current.stops[0].body, name: 'Museum', kind: 'stop' }
+  vi.mocked(generateStructuredJson).mockResolvedValue({
+    reply: 'Replaced', plan: { ...current.body, stops: [{ body }] },
+  })
+  const { snapshot } = await revisePlan('Replace the trail with a museum', current, [])
+  expect(snapshot?.stops).toHaveLength(1)
+  expect(snapshot?.stops[0].id).toMatch(/^[a-f0-9]{24}$/)
+  expect(snapshot?.stops[0].id).not.toBe(current.stops[0].id)
+  expect(snapshot?.stops[0].body).toEqual(body)
+})

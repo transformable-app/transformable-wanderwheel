@@ -127,8 +127,8 @@ export function PlanChat({ tripId, routeDetails, revision, canEdit, onChanged }:
             ) : tab === 'chat' ? (
               <>
                 <p className="plan-chat-intro">
-                  Change your itinerary, adjust days, or reschedule existing stops. Each AI edit
-                  saves a version you can restore.
+                  AI can add or remove stops and adjust your itinerary. Your photos, rides, and
+                  visited stops are protected. Each edit saves a version you can restore.
                 </p>
                 {routeDetails && (
                   <div className="plan-chat-intro">

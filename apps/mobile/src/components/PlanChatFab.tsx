@@ -268,8 +268,8 @@ export function PlanChatFab() {
               ) : tab === 'chat' ? (
                 <>
                   <Text style={[styles.introText, { color: colors.dim, fontFamily: fonts.body }]}>
-                    Change your itinerary, adjust days, or reschedule existing stops. Each AI edit
-                    saves a version you can restore.
+                    AI can add or remove stops and adjust your itinerary. Your photos, rides, and
+                    visited stops are protected. Each edit saves a version you can restore.
                   </Text>
                   {Boolean(routeDetails) && (
                     <View
