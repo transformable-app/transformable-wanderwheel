@@ -14,8 +14,10 @@ import { ingestWanderwheelUtilitiesTask } from './ingestWanderwheelUtilities'
 import { ingestWanderwheelLodgingTask } from './ingestWanderwheelLodging'
 import { enrichWanderwheelTripTask } from './enrichWanderwheelTrip'
 import { advanceWanderwheelProgressTask } from './advanceWanderwheelProgress'
+import { processJournalVideosTask } from './processJournalVideos'
 
 export const tasks = [
+  processJournalVideosTask,
   syncBusinessProfilesTask,
   runLinkCheckTask,
   seoScanJob,

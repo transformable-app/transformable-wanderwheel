@@ -17,6 +17,16 @@ import { rebaseDemoSnapshot, type DemoDiscovery, type DemoSnapshot } from '@web/
 import bundledDemoJson from '@web/lib/wanderwheel/demoSnapshot.json'
 import type { TimelineItem } from '@/components/TimelineEntry'
 
+export type MediaURL = {
+  thumbnail: string
+  full: string
+  kind: 'image' | 'video'
+  poster?: string
+  durationSeconds?: number
+  processingStatus?: string
+  processingError?: string
+}
+
 export type PlaceMatch = {
   city: string
   region: string
@@ -235,7 +245,7 @@ type TripContextValue = {
   deleteRide: (id: string, revision: number) => Promise<void>
   geocode: (query: string) => Promise<PlaceMatch[]>
   uploadMedia: (uri: string, filename: string, mimeType?: string) => Promise<string>
-  getMediaURL: (id: string) => Promise<{ thumbnail: string; full: string } | null>
+  getMediaURL: (id: string) => Promise<MediaURL | null>
   deleteStopMedia: (id: string, mediaId: string, revision: number) => Promise<void>
   deleteRideMedia: (id: string, mediaId: string, revision: number) => Promise<void>
 }
@@ -1022,7 +1032,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const uploadMedia = useCallback(
     async (uri: string, filename: string, mimeType = 'image/jpeg') => {
       if (isDemo) {
-        throw new Error('Photo uploads require signing in.')
+        throw new Error('Media uploads require signing in.')
       }
       const doc = await getClient().uploadMedia({ uri, name: filename, type: mimeType })
       return doc.id
@@ -1030,7 +1040,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     [isDemo, getClient],
   )
 
-  const getMediaURL = useCallback(async (id: string) => {
+  const getMediaURL = useCallback(async (id: string): Promise<MediaURL | null> => {
     if (isDemo || !serverOrigin || !token) return null
     const base = serverOrigin.replace(/\/$/, '') + '/'
     const response = await fetch(base + 'api/media/' + encodeURIComponent(id) + '?depth=0', {
@@ -1039,11 +1049,32 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     if (!response.ok) return null
     const media: {
       url?: string
+      mimeType?: string | null
+      mediaKind?: 'image' | 'video' | null
+      durationSeconds?: number | null
+      processingStatus?: string | null
+      processingError?: string | null
       sizes?: Partial<Record<'thumbnail' | 'large' | 'xlarge', { url?: string }>>
     } = await response.json()
+    if (media.mediaKind === 'video' || media.mimeType?.startsWith('video/')) {
+      if (!media.url) return null
+      const full = new URL(media.url, base).href
+      const posterUrl = media.sizes?.thumbnail?.url
+      const poster = posterUrl ? new URL(posterUrl, base).href : undefined
+      return {
+        kind: 'video',
+        full,
+        thumbnail: poster ?? full,
+        poster,
+        durationSeconds: media.durationSeconds ?? undefined,
+        processingStatus: media.processingStatus ?? undefined,
+        processingError: media.processingError ?? undefined,
+      }
+    }
     const path = media.sizes?.xlarge?.url || media.sizes?.large?.url || media.url
     if (!path) return null
     return {
+      kind: 'image',
       full: new URL(path, base).href,
       thumbnail: new URL(media.sizes?.thumbnail?.url || path, base).href,
     }

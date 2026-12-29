@@ -6,8 +6,6 @@ import {
   lexicalEditor,
 } from '@payloadcms/richtext-lexical'
 
-import sharp from 'sharp'
-
 import { anyone } from '../access/anyone'
 import { authenticated } from '../access/authenticated'
 import {
@@ -15,11 +13,24 @@ import {
   userHasCustomerRole,
   userHasPostsManagerRole,
 } from '../access/contentManagerRestrictions'
+import { MEDIA_UPGRADE_MESSAGE } from '@/lib/wanderwheel/mediaLimits'
+import {
+  customerCanUpload,
+  customerMediaUploadEndpoint,
+  isPreparedCustomerUpload,
+  prepareCustomerMedia,
+  recordMediaDetails,
+} from '../endpoints/customerMediaUpload'
 import { getMediaStaticDir } from '../utilities/mediaStorage'
+import { checkCustomerUpload } from '../utilities/mediaUploadValidation'
+
+const serverOwned = { create: () => false, update: () => false }
+const internal = { ...serverOwned, read: () => false }
 
 export const Media: CollectionConfig = {
   slug: 'media',
   folders: true,
+  endpoints: [customerMediaUploadEndpoint],
   admin: {
     hidden: ({ user }) => Boolean(user && userHasPostsManagerRole(user)),
   },
@@ -34,22 +45,24 @@ export const Media: CollectionConfig = {
         }
         return false
       }
-      if (!user) return deny(401, 'Sign in again to upload photos.')
+      if (!user) return deny(401, 'Sign in again to upload media.')
       if (!userHasCustomerRole(user)) return authenticated(args)
-      if (!file?.data?.length) return deny(400, 'No photo was received. Select the photo again.')
 
-      // Verify the bytes independently of the client-provided filename and MIME type.
-      try {
-        const { format } = await sharp(file.data).metadata()
-        if (['jpeg', 'png', 'webp', 'heif', 'gif', 'avif'].includes(format)) return true
-      } catch {
-        return deny(422, 'The server could not read this photo. Try a JPEG or PNG.')
+      if (!(await customerCanUpload(args.req))) return deny(402, MEDIA_UPGRADE_MESSAGE)
+      if (!file?.data?.length) {
+        return deny(400, 'No media was received. Select a photo or video again.')
       }
-      return deny(415, 'Unsupported photo format. Try a JPEG or PNG.')
+      if (isPreparedCustomerUpload(file)) return true
+      const check = await checkCustomerUpload(file.data)
+      return check.ok ? true : deny(check.status, check.message)
     },
     delete: authenticated,
     read: anyone,
     update: authenticated,
+  },
+  hooks: {
+    beforeOperation: [prepareCustomerMedia],
+    beforeChange: [recordMediaDetails],
   },
   fields: [
     {
@@ -65,6 +78,70 @@ export const Media: CollectionConfig = {
           return [...rootFeatures, FixedToolbarFeature(), InlineToolbarFeature()]
         },
       }),
+    },
+    {
+      name: 'mediaKind',
+      type: 'select',
+      access: serverOwned,
+      options: [
+        { label: 'Image', value: 'image' },
+        { label: 'Video', value: 'video' },
+      ],
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+      },
+    },
+    {
+      name: 'durationSeconds',
+      type: 'number',
+      access: serverOwned,
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+        condition: (data) => data?.mediaKind === 'video',
+      },
+    },
+    {
+      name: 'processingStatus',
+      type: 'select',
+      access: serverOwned,
+      index: true,
+      options: ['pending', 'processing', 'ready', 'failed'],
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+        condition: (data) => Boolean(data?.processingStatus),
+      },
+    },
+    {
+      name: 'processingError',
+      type: 'text',
+      access: serverOwned,
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+        condition: (data) => Boolean(data?.processingError),
+      },
+    },
+    { name: 'processingAttempts', type: 'number', access: internal, admin: { hidden: true } },
+    { name: 'processingClaim', type: 'text', access: internal, admin: { hidden: true } },
+    { name: 'processingStartedAt', type: 'date', access: internal, admin: { hidden: true } },
+    { name: 'processingRetryAt', type: 'date', access: internal, admin: { hidden: true } },
+    {
+      name: 'uploadedBy',
+      type: 'relationship',
+      relationTo: 'users',
+      access: {
+        ...serverOwned,
+        // Media is publicly readable; keep uploader IDs out of public responses.
+        read: ({ req }) => Boolean(req.user) && !userHasCustomerRole(req.user),
+      },
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+      },
+      index: true,
     },
     {
       name: 'sourceUrl',

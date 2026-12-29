@@ -502,6 +502,11 @@ h2,
   transition: border-color .15s, background .15s;
 }
 .journal-upload-drop.is-dragging { border-color: var(--rust); background: var(--hover); }
+.journal-upload-drop.is-locked { width: 100%; cursor: pointer; color: inherit; font-family: inherit; }
+.journal-upload-drop.is-locked:hover { border-color: var(--rust); background: var(--hover); }
+.journal-upload-error { margin: 0; font-size: 13px; color: var(--rust); }
+.journal-upload-upgrade { margin: 0; font-size: 13px; color: var(--dim); }
+.journal-upload-upgrade a { color: var(--rust); font-weight: 700; }
 .journal-upload-drop small { color: var(--dim); font-size: 11px; }
 .journal-upload-drop input {
   position: absolute;
@@ -1543,6 +1548,10 @@ body:has(.plan-chat) .journal {
 .journal-item-gallery { display: flex; flex-wrap: wrap; gap: .65rem; margin: .75rem 0; }
 .journal-item-photo { width: min(7rem, 28vw); overflow: hidden; border-radius: .45rem; }
 .journal-item-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.journal-video-thumb { position: relative; display: block; background: #1c1915; }
+.journal-video-thumb video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; pointer-events: none; }
+.trip-recap-photo .journal-video-thumb video { aspect-ratio: 4 / 3; }
+.journal-video-badge { position: absolute; left: .4rem; bottom: .4rem; display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .45rem; border-radius: 999px; background: rgb(0 0 0 / 65%); color: white; font-size: .75rem; font-weight: 700; }
 .trip-photo-loading { display: grid; min-height: 5rem; place-items: center; font-size: .85rem; opacity: .7; }
 .trip-photo-viewer { width: min(96vw, 72rem); max-width: 72rem; }
 .trip-photo-viewer-image { display: block; width: 100%; max-height: min(72vh, 54rem); object-fit: contain; }

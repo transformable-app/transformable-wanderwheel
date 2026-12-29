@@ -1,5 +1,5 @@
 import type { MobileSession } from '@web/lib/wanderwheel/client'
-import type { PaidPlanId } from '@web/lib/wanderwheel/pricing'
+import { ownsWanderwheelPro, type PaidPlanId } from '@web/lib/wanderwheel/pricing'
 
 type Package = { product: { identifier: string } }
 
@@ -22,7 +22,7 @@ export async function storeCheckout<P extends Package, Info>(
     throw new Error('Account changed')
   if (action.restore) return store.restorePurchases()
   if (me.entitlements?.tier === 'lifetime') return null
-  if (me.isPro && action.plan !== 'lifetime') return null
+  if (ownsWanderwheelPro(me) && action.plan !== 'lifetime') return null
   if (!me.billingProducts?.[action.plan]?.includes(action.pack.product.identifier))
     throw new Error('Store product unavailable')
   return (await store.purchasePackage(action.pack)).customerInfo

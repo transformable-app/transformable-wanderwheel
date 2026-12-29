@@ -8,7 +8,7 @@ import React, {
 } from 'react'
 import { AppState, Platform } from 'react-native'
 import type { PurchasesPackage } from 'react-native-purchases'
-import { PAID_PLAN_IDS, type PaidPlanId } from '@web/lib/wanderwheel/pricing'
+import { ownsWanderwheelPro, PAID_PLAN_IDS, type PaidPlanId } from '@web/lib/wanderwheel/pricing'
 import { proEntitlement } from '@web/lib/wanderwheel/revenuecat'
 import { useSession } from '@/auth/AuthProvider'
 import { sessionGeneration } from '@/auth/sessionGeneration'
@@ -148,9 +148,9 @@ export function BillingProvider({ children }: PropsWithChildren) {
     if (!state.pending) return
     const settled =
       session?.entitlements?.tier === 'lifetime' ||
-      (state.pendingPlan !== 'lifetime' && Boolean(session?.isPro))
+      (state.pendingPlan !== 'lifetime' && ownsWanderwheelPro(session))
     if (settled) setState({})
-  }, [session?.entitlements?.tier, session?.isPro, state.pending, state.pendingPlan])
+  }, [session, state.pending, state.pendingPlan])
 
   async function run(action: { restore: true } | { restore: false; plan: PaidPlanId }) {
     const selectedPack = action.restore ? undefined : packages[action.plan]
@@ -193,7 +193,7 @@ export function BillingProvider({ children }: PropsWithChildren) {
         const confirmed =
           !action.restore && action.plan === 'lifetime'
             ? me.entitlements?.tier === 'lifetime'
-            : Boolean(me.isPro)
+            : ownsWanderwheelPro(me)
         if (confirmed) {
           await refresh()
           await refreshTrip().catch(() => {})

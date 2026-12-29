@@ -38,7 +38,7 @@ export const PRICING_PLANS: PricingPlan[] = [
       '1 owned multi-day trip with route map & journal',
       'Unlimited shared trips as a viewer or editor',
       '5 AI planning prompts',
-      'Stops, rides, photos, and logbook',
+      'Stops, rides, logbook & trip photo viewing',
       'No credit card required',
     ],
   },
@@ -51,6 +51,7 @@ export const PRICING_PLANS: PricingPlan[] = [
     features: [
       'Unlimited multi-day trips and routes',
       'AI itinerary planning, route chat & briefings',
+      'Photo and video uploads for stops and rides',
       'Fuel and EV charging stop projections',
       'Web, iOS, and Android offline sync',
     ],
@@ -106,4 +107,24 @@ export function isWanderwheelPaidUser(
   if (user.roleNames?.includes('Wanderwheel Follower')) return false
   if (user.entitlements?.tier === 'free') return false
   return true
+}
+/** Media uploads follow Wanderwheel paid status, except that an expired Pro grant never qualifies. */
+export function canUploadJournalMedia(
+  user?: { roleNames?: string[] | null; entitlements?: UserEntitlements | null } | null,
+  now = new Date(),
+): boolean {
+  if (!user) return false
+  // Staff accounts keep their CMS upload access.
+  if (!user.roleNames?.includes('Customer') || user.roleNames.includes('Admin')) return true
+  if (user.entitlements?.tier === 'pro') return isPaidEntitlement(user.entitlements, now)
+  return isWanderwheelPaidUser(user, now)
+}
+
+/** Whether a mobile session already holds Pro, so subscription plans should not be offered. */
+export function ownsWanderwheelPro(session?: {
+  isPro?: boolean
+  roleNames?: string[] | null
+  entitlements?: UserEntitlements | null
+} | null): boolean {
+  return Boolean(session?.isPro) && canUploadJournalMedia(session)
 }

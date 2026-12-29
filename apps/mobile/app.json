@@ -44,7 +44,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Wanderwheel uses your photo library to attach photos to trip stops and rides."
+          "photosPermission": "Wanderwheel uses your photo library to attach photos and videos to trip stops and rides."
         }
       ],
       "./plugins/withCarPlay"

@@ -49,6 +49,11 @@ import { adminMigrationEndpoints } from './endpoints/adminMigration'
 import { businessProfileEndpoints } from './endpoints/businessProfiles'
 import { dittofeedEndpoints } from './endpoints/dittofeed'
 import { tasks } from './jobs'
+import {
+  JOURNAL_VIDEO_QUEUE,
+  journalVideoWorkerEnabled,
+  startJournalVideoWatchdog,
+} from './jobs/processJournalVideos'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -91,6 +96,7 @@ export default buildConfig({
         }
       }
     }
+    startJournalVideoWatchdog(payload)
   },
   // Exposed to admin UI (e.g. open-site link); reads SERVER_URL at runtime in Docker
   serverURL: getRuntimePublicSiteURL(),
@@ -279,14 +285,13 @@ export default buildConfig({
         hidden: false,
       },
     }),
-    autoRun: jobsAutoRunEnabled
-      ? [
-          {
-            allQueues: true,
-            cron: jobsAutoRunCron,
-          },
-        ]
-      : undefined,
+    autoRun: [
+      ...(jobsAutoRunEnabled ? [{ allQueues: true, cron: jobsAutoRunCron }] : []),
+      // A separate runner keeps video conversion from waiting behind long jobs.
+      ...(journalVideoWorkerEnabled()
+        ? [{ queue: JOURNAL_VIDEO_QUEUE, cron: '* * * * *', limit: 1, silent: { info: true } }]
+        : []),
+    ],
     tasks,
   },
 })

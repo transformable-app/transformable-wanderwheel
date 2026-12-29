@@ -4,7 +4,7 @@ import { router } from 'expo-router'
 import { ArrowLeft } from 'lucide-react-native'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
-import { PRICING_PLANS, type PaidPlanId } from '@web/lib/wanderwheel/pricing'
+import { ownsWanderwheelPro, PRICING_PLANS, type PaidPlanId } from '@web/lib/wanderwheel/pricing'
 import { useSession } from '@/auth/AuthProvider'
 import { useTrip } from '@/lib/TripContext'
 import { useBilling } from '@/lib/BillingProvider'
@@ -16,7 +16,7 @@ export default function PaywallScreen() {
   const billing = useBilling()
 
   const isLifetime = session?.entitlements?.tier === 'lifetime'
-  const isPro = Boolean(session?.isPro)
+  const isPro = ownsWanderwheelPro(session)
 
   function isPlanOwned(planId: PaidPlanId): boolean {
     if (isLifetime) return true
@@ -47,7 +47,7 @@ export default function PaywallScreen() {
         </Text>
         <Text style={[styles.subtitle, { color: colors.dim, fontFamily: fonts.body }]}>
           Plan your first trip for free and follow shared trips. Upgrade for unlimited trips, AI route
-          planning, and mobile sync.
+          planning, photo and video uploads, and mobile sync.
         </Text>
 
         {isLifetime && (

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JournalPhoto } from '@/components/Journal/JournalPhoto'
@@ -43,4 +43,69 @@ it('clears the previous photo when switching to a missing attachment', async () 
   rerender(createElement(JournalPhoto, { mediaId: '2', alt: 'Second' }))
   expect(screen.queryByRole('img')).toBeNull()
   expect(await screen.findByText('Photo unavailable')).toBeTruthy()
+})
+
+it('shows a video poster with its duration and plays the original file', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        mimeType: 'video/mp4',
+        mediaKind: 'video',
+        durationSeconds: 42,
+        url: '/clip.mp4',
+        sizes: { thumbnail: { url: '/poster.jpg' } },
+      }),
+    ),
+  )
+  const { rerender, container } = render(createElement(JournalPhoto, { mediaId: 'v', alt: 'Clip' }))
+  expect((await screen.findByAltText('Clip')).getAttribute('src')).toBe('/poster.jpg')
+  expect(screen.getByText('0:42')).toBeTruthy()
+  rerender(createElement(JournalPhoto, { mediaId: 'v', alt: 'Clip', full: true }))
+  const video = container.querySelector('video')!
+  expect(video.getAttribute('src')).toBe('/clip.mp4')
+  expect(video.hasAttribute('controls')).toBe(true)
+  fireEvent.error(video)
+  expect(screen.getByText('Video unavailable')).toBeTruthy()
+})
+
+it('waits for background processing and then shows the video', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ mediaKind: 'video', url: '/raw.mov', processingStatus: 'pending' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ mediaKind: 'video', url: '/done.mp4', processingStatus: 'ready' }),
+      ),
+  )
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const { container } = render(
+      createElement(JournalPhoto, { mediaId: 'p', alt: 'Clip', full: true }),
+    )
+    await screen.findByText('Processing video…')
+    await vi.advanceTimersByTimeAsync(3000)
+    await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe('/done.mp4'))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('shows why video processing failed', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        mediaKind: 'video',
+        url: '/raw.mov',
+        processingStatus: 'failed',
+        processingError: 'Could not process',
+      }),
+    ),
+  )
+  render(createElement(JournalPhoto, { mediaId: 'f', alt: 'Clip', full: true }))
+  expect(await screen.findByText('Could not process')).toBeTruthy()
 })

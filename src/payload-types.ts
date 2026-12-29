@@ -182,6 +182,7 @@ export interface Config {
   user: User | PayloadMcpApiKey;
   jobs: {
     tasks: {
+      processJournalVideos: TaskProcessJournalVideos;
       'sync-business-profiles': TaskSyncBusinessProfiles;
       runLinkCheck: TaskRunLinkCheck;
       runSeoScan: TaskRunSeoScan;
@@ -582,6 +583,15 @@ export interface Media {
     };
     [k: string]: unknown;
   } | null;
+  mediaKind?: ('image' | 'video') | null;
+  durationSeconds?: number | null;
+  processingStatus?: ('pending' | 'processing' | 'ready' | 'failed') | null;
+  processingError?: string | null;
+  processingAttempts?: number | null;
+  processingClaim?: string | null;
+  processingStartedAt?: string | null;
+  processingRetryAt?: string | null;
+  uploadedBy?: (string | null) | User;
   /**
    * Original remote URL used when this media item was imported.
    */
@@ -6172,6 +6182,7 @@ export interface PayloadJob {
         completedAt: string;
         taskSlug:
           | 'inline'
+          | 'processJournalVideos'
           | 'sync-business-profiles'
           | 'runLinkCheck'
           | 'runSeoScan'
@@ -6223,6 +6234,7 @@ export interface PayloadJob {
   taskSlug?:
     | (
         | 'inline'
+        | 'processJournalVideos'
         | 'sync-business-profiles'
         | 'runLinkCheck'
         | 'runSeoScan'
@@ -8696,6 +8708,15 @@ export interface BusinessProfilesSelect<T extends boolean = true> {
 export interface MediaSelect<T extends boolean = true> {
   alt?: T;
   caption?: T;
+  mediaKind?: T;
+  durationSeconds?: T;
+  processingStatus?: T;
+  processingError?: T;
+  processingAttempts?: T;
+  processingClaim?: T;
+  processingStartedAt?: T;
+  processingRetryAt?: T;
+  uploadedBy?: T;
   sourceUrl?: T;
   folder?: T;
   updatedAt?: T;
@@ -11002,6 +11023,14 @@ export interface EmbedWidget {
     height: number;
   };
   width: 'medium' | 'large' | 'x-large' | 'full';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "TaskProcessJournalVideos".
+ */
+export interface TaskProcessJournalVideos {
+  input?: unknown;
+  output?: unknown;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema

@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react'
 import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
+import { useRouter } from 'expo-router'
 import { Camera, LocateFixed } from 'lucide-react-native'
+import { useSession } from '@/auth/AuthProvider'
+import { isMediaUploadPaywalled, showProMediaUpgradeAlert } from '@/lib/mediaUploadGate'
 import { useTheme } from '@/theme/ThemeProvider'
 import { fonts } from '@/theme/tokens'
 import { useTrip } from '@/lib/TripContext'
@@ -15,7 +18,9 @@ const FILTERS = ['All', 'Trails', 'Rides', 'Events', 'Stops'] as const
 
 export default function LogbookScreen() {
   const { colors } = useTheme()
-  const { timeline, canEdit, days, dayIndex, setDayIndex } = useTrip()
+  const router = useRouter()
+  const { session } = useSession()
+  const { timeline, canEdit, days, dayIndex, setDayIndex, isDemo } = useTrip()
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All')
   const [modal, setModal] = useState<TripModalState>(null)
   const { sharing: sharingLocation, coords, error: locationError, toggle: toggleLocationShare } =
@@ -43,13 +48,18 @@ export default function LogbookScreen() {
   })
   const selectedDay = days[dayIndex] ?? days[0]
 
-  async function pickPhoto() {
+  // Stub: full attach/upload lives on entry details in TripModals.
+  async function pickMedia() {
+    if (isMediaUploadPaywalled(session, isDemo)) {
+      showProMediaUpgradeAlert(() => router.push('/paywall'))
+      return
+    }
     const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
+      mediaTypes: ['images', 'videos'],
       quality: 0.85,
     })
     if (!res.canceled && res.assets[0]) {
-      Alert.alert('Photo selected', 'Ready to upload via api.uploadMedia().')
+      Alert.alert('Media selected', 'Open a stop or ride and use Add media to upload.')
     }
   }
 
@@ -99,7 +109,7 @@ export default function LogbookScreen() {
         {canEdit && (
           <View style={styles.nativeRow}>
             <TouchableOpacity
-              onPress={pickPhoto}
+              onPress={pickMedia}
               style={[
                 styles.nativeBtn,
                 { backgroundColor: colors.surface, borderColor: colors.rule },
@@ -107,7 +117,7 @@ export default function LogbookScreen() {
             >
               <Camera size={16} color={colors.rust} />
               <Text style={[styles.nativeText, { color: colors.ink, fontFamily: fonts.body }]}>
-                Attach Photo
+                Attach media
               </Text>
             </TouchableOpacity>
             <TouchableOpacity

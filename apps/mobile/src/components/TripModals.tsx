@@ -16,13 +16,25 @@ import {
   View,
 } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
+import { formatMediaDuration, isMediaProcessing, MEDIA_POLL_MS } from '@web/lib/wanderwheel/mediaLimits'
+import { MediaVideo } from '@/components/MediaVideo'
+import { useRouter } from 'expo-router'
 import { uuid } from 'expo-modules-core'
+import { useSession } from '@/auth/AuthProvider'
+import {
+  isMediaSubscriptionError,
+  isMediaUploadPaywalled,
+  mediaAssetError,
+  MEDIA_ENTRY_LIMIT_MESSAGE,
+  showProMediaUpgradeAlert,
+} from '@/lib/mediaUploadGate'
 import {
   Bike,
   Camera,
   CheckCircle2,
   Clock,
   MapPin,
+  Play,
   Search,
   Timer,
   Trash2,
@@ -85,9 +97,23 @@ function makeClientId(): string {
   return uuid.v4()
 }
 
+function mediaFilename(asset: ImagePicker.ImagePickerAsset) {
+  if (asset.fileName) return asset.fileName
+  const ext = asset.type === 'video' ? 'mp4' : 'jpg'
+  return `media-${Date.now()}.${ext}`
+}
+
+function mediaMimeType(asset: ImagePicker.ImagePickerAsset) {
+  if (asset.mimeType) return asset.mimeType
+  return asset.type === 'video' ? 'video/mp4' : 'image/jpeg'
+}
+
+
 export function TripModals({ modal, onChangeModal }: Props) {
   const { colors } = useTheme()
   const insets = useSafeAreaInsets()
+  const router = useRouter()
+  const { session, refresh: refreshSession } = useSession()
   const {
     days,
     dayIndex,
@@ -230,14 +256,36 @@ export function TripModals({ modal, onChangeModal }: Props) {
 
   useEffect(() => {
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     setPhotoURLs([])
     setViewingPhoto(null)
     const ids = modal?.kind === 'details' ? modal.item?.mediaIds ?? [] : []
     if (ids.length === 0 || isDemo) return
+    type Loaded = Awaited<ReturnType<typeof getMediaURL>>
+    const poll = (urls: Loaded[]) => {
+      if (!urls.some((url) => isMediaProcessing(url?.processingStatus))) return
+      timer = setTimeout(async () => {
+        const next = await Promise.all(urls.map(async (url, i) =>
+          isMediaProcessing(url?.processingStatus)
+            ? (await getMediaURL(ids[i]).catch(() => null)) ?? url
+            : url,
+        ))
+        if (cancelled) return
+        setPhotoURLs((current) => current.map((url, i) =>
+          isMediaProcessing(url?.processingStatus) ? next[i] : url,
+        ))
+        poll(next)
+      }, MEDIA_POLL_MS)
+    }
     Promise.all(ids.map((id) => getMediaURL(id).catch(() => null))).then((urls) => {
-      if (!cancelled) setPhotoURLs(urls)
+      if (cancelled) return
+      setPhotoURLs(urls)
+      poll(urls)
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [modal?.kind, modal?.item?.id, modal?.item?.mediaIds, isDemo, getMediaURL])
 
   const modalTitle = useMemo(() => {
@@ -258,16 +306,67 @@ export function TripModals({ modal, onChangeModal }: Props) {
     }
   }, [modal, item])
 
-  async function pickPhotos() {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: true,
-      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-      quality: 0.85,
-    })
-    if (!res.canceled && res.assets.length > 0) {
-      setPickedAssets((prev) => [...prev, ...res.assets].slice(0, 20))
+  function openPaywall() {
+    // A route pushed under an open native modal stays hidden behind it.
+    onChangeModal(null)
+    router.push('/paywall')
+  }
+
+  async function pickMedia() {
+    if (isMediaUploadPaywalled(session, isDemo)) {
+      showProMediaUpgradeAlert(openPaywall)
+      return
     }
+    const remaining = 20 - (item?.mediaIds?.length ?? 0) - pickedAssets.length
+    if (remaining <= 0) {
+      setError(MEDIA_ENTRY_LIMIT_MESSAGE)
+      return
+    }
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        quality: 0.85,
+      })
+      if (res.canceled || res.assets.length === 0) return
+      const accepted = res.assets.filter((asset) => !mediaAssetError(asset))
+      setError(res.assets.map(mediaAssetError).find(Boolean) ?? null)
+      setPickedAssets((prev) => [...prev, ...accepted.slice(0, remaining)])
+    } catch {
+      setError('Could not open your media library. Try again.')
+    }
+  }
+
+  async function uploadPickedAssets(existingCount: number): Promise<string[] | null> {
+    if (isMediaUploadPaywalled(session, isDemo)) {
+      showProMediaUpgradeAlert(openPaywall)
+      return null
+    }
+    if (existingCount + pickedAssets.length > 20) {
+      throw new Error(MEDIA_ENTRY_LIMIT_MESSAGE)
+    }
+    const uploadedIds: string[] = []
+    for (const asset of pickedAssets) {
+      const assetError = mediaAssetError(asset)
+      if (assetError) throw new Error(assetError)
+    }
+    for (const asset of pickedAssets) {
+      try {
+        const id = await uploadMedia(asset.uri, mediaFilename(asset), mediaMimeType(asset))
+        uploadedIds.push(id)
+      } catch (err) {
+        if (isMediaSubscriptionError(err)) {
+          setPickedAssets([])
+          void refreshSession().catch(() => {})
+          showProMediaUpgradeAlert(openPaywall)
+          return null
+        }
+        throw err
+      }
+    }
+    return uploadedIds
   }
 
   async function handleSave() {
@@ -309,16 +408,14 @@ export function TripModals({ modal, onChangeModal }: Props) {
 
     setBusy(true)
     try {
-      const uploadedIds: string[] = []
+      let uploadedIds: string[] = []
       if (!isDemo && pickedAssets.length > 0) {
-        if ((item?.mediaIds?.length ?? 0) + pickedAssets.length > 20) {
-          throw new Error('An entry can have up to 20 photos.')
+        const ids = await uploadPickedAssets(item?.mediaIds?.length ?? 0)
+        if (ids === null) {
+          setError('Media uploads need Wanderwheel Pro. Your media was removed; tap Save to keep this entry without it.')
+          return
         }
-        for (const asset of pickedAssets) {
-          const filename = asset.fileName || `photo-${Date.now()}.jpg`
-          const id = await uploadMedia(asset.uri, filename, asset.mimeType || 'image/jpeg')
-          uploadedIds.push(id)
-        }
+        uploadedIds = ids
       }
       const mediaIds = [...(item?.mediaIds ?? []), ...uploadedIds]
       const clientId = makeClientId()
@@ -384,14 +481,10 @@ export function TripModals({ modal, onChangeModal }: Props) {
     setError(null)
     setBusy(true)
     try {
-      if ((item.mediaIds?.length ?? 0) + pickedAssets.length > 20) {
-        throw new Error('An entry can have up to 20 media files.')
-      }
-      const added: string[] = []
-      for (const asset of pickedAssets) {
-        const filename = asset.fileName || `photo-${Date.now()}.jpg`
-        const id = await uploadMedia(asset.uri, filename, asset.mimeType || 'image/jpeg')
-        added.push(id)
+      const added = await uploadPickedAssets(item.mediaIds?.length ?? 0)
+      if (added === null) {
+        setError('Media uploads need Wanderwheel Pro.')
+        return
       }
       const mediaIds = [...new Set([...(item.mediaIds ?? []), ...added])]
       if (item.kind === 'ride') {
@@ -411,10 +504,10 @@ export function TripModals({ modal, onChangeModal }: Props) {
     }
   }
 
-  function confirmDeletePhoto(mediaId: string) {
+  function confirmDeletePhoto(mediaId: string, kind = 'photo') {
     Alert.alert(
-      'Delete photo?',
-      'This photo will be permanently removed from this entry. This cannot be undone.',
+      `Delete ${kind}?`,
+      `This ${kind} will be permanently removed from this entry. This cannot be undone.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -554,7 +647,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
                 {!!item.mediaIds?.length && (
                   <View style={styles.gallerySection}>
                     <Text style={[styles.metaText, { color: colors.dim, fontFamily: fonts.body }]}>
-                      Photos · {item.mediaIds.length}
+                      Media · {item.mediaIds.length}
                     </Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryRow}>
                       {item.mediaIds.map((id, index) => {
@@ -562,8 +655,12 @@ export function TripModals({ modal, onChangeModal }: Props) {
                         return (
                           <View key={`${id}-${index}`} style={styles.photoThumbWrap}>
                             <TouchableOpacity
-                              accessibilityRole="imagebutton"
-                              accessibilityLabel={`View photo ${index + 1} of ${item.mediaIds?.length ?? 0}`}
+                              accessibilityRole="button"
+                              accessibilityLabel={
+                                photo?.kind === 'video'
+                                  ? `Play video ${index + 1} of ${item.mediaIds?.length ?? 0}`
+                                  : `View photo ${index + 1} of ${item.mediaIds?.length ?? 0}`
+                              }
                               disabled={!photo}
                               onPress={() => {
                                 closingViewer.current = false
@@ -571,7 +668,30 @@ export function TripModals({ modal, onChangeModal }: Props) {
                               }}
                               style={[styles.photoThumb, { backgroundColor: colors.surface, borderColor: colors.rule }]}
                             >
-                              {photo ? (
+                              {isMediaProcessing(photo?.processingStatus) ? (
+                                <View style={{ alignItems: 'center', gap: 4 }}>
+                                  <ActivityIndicator color={colors.rust} />
+                                  <Text style={{ color: colors.dim, fontSize: 11 }}>Processing</Text>
+                                </View>
+                              ) : photo?.processingStatus === 'failed' ? (
+                                <Text style={{ color: colors.dim, fontSize: 11, textAlign: 'center' }}>
+                                  Video failed
+                                </Text>
+                              ) : photo?.kind === 'video' ? (
+                                <>
+                                  {photo.poster && (
+                                    <Image source={{ uri: photo.poster }} style={StyleSheet.absoluteFill} />
+                                  )}
+                                  <View style={styles.videoBadge}>
+                                    <Play size={16} color="#ffffff" />
+                                    {photo.durationSeconds !== undefined && (
+                                      <Text style={styles.videoBadgeText}>
+                                        {formatMediaDuration(photo.durationSeconds)}
+                                      </Text>
+                                    )}
+                                  </View>
+                                </>
+                              ) : photo ? (
                                 <Image
                                   source={{ uri: photo.thumbnail }}
                                   style={styles.photoThumbImage}
@@ -587,9 +707,9 @@ export function TripModals({ modal, onChangeModal }: Props) {
                             {canEdit && !isDemo && item.revision !== undefined && (
                               <TouchableOpacity
                                 accessibilityRole="button"
-                                accessibilityLabel={`Delete photo ${index + 1}`}
+                                accessibilityLabel={`Delete ${photo?.kind === 'video' ? 'video' : 'photo'} ${index + 1}`}
                                 disabled={busy}
-                                onPress={() => confirmDeletePhoto(id)}
+                                onPress={() => confirmDeletePhoto(id, photo?.kind === 'video' ? 'video' : 'photo')}
                                 style={styles.photoDeleteBadge}
                               >
                                 <Trash2 size={12} color="#ffffff" />
@@ -606,14 +726,14 @@ export function TripModals({ modal, onChangeModal }: Props) {
                   <View style={styles.sectionGap}>
                     <TouchableOpacity
                       disabled={busy}
-                      onPress={pickPhotos}
+                      onPress={pickMedia}
                       style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
                     >
                       <Camera size={16} color={colors.rust} />
                       <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
                         {pickedAssets.length > 0
-                          ? `${pickedAssets.length} photo(s) selected`
-                          : 'Add photos'}
+                          ? `${pickedAssets.length} media file(s) selected`
+                          : 'Add media'}
                       </Text>
                     </TouchableOpacity>
                     {pickedAssets.length > 0 && (
@@ -923,14 +1043,14 @@ export function TripModals({ modal, onChangeModal }: Props) {
                 {(modal.kind === 'log-stop' || modal.kind === 'log-ride') && !isDemo && (
                   <TouchableOpacity
                     disabled={busy}
-                    onPress={pickPhotos}
+                    onPress={pickMedia}
                     style={[styles.outlineBtn, { borderColor: colors.rule, backgroundColor: colors.surface }]}
                   >
                     <Camera size={16} color={colors.rust} />
                     <Text style={[styles.outlineBtnText, { color: colors.ink, fontFamily: fonts.body }]}>
                       {pickedAssets.length > 0
-                        ? `${pickedAssets.length} photo(s) attached`
-                        : 'Attach photos'}
+                        ? `${pickedAssets.length} media file(s) attached`
+                        : 'Attach media'}
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -985,7 +1105,24 @@ export function TripModals({ modal, onChangeModal }: Props) {
             showsHorizontalScrollIndicator={false}
             renderItem={({ item: photo, index }) => (
               <View style={[styles.viewerPage, { width: pageWidth }]}>
-                {photo ? (
+                {isMediaProcessing(photo?.processingStatus) ? (
+                  <Text style={{ color: '#fff' }}>Processing video…</Text>
+                ) : photo?.processingStatus === 'failed' ? (
+                  <Text style={{ color: '#fff', textAlign: 'center', padding: 24 }}>
+                    {photo.processingError || 'Video processing failed'}
+                  </Text>
+                ) : photo?.kind === 'video' ? (
+                  <>
+                    {photo.poster && Platform.OS !== 'web' && (
+                      <Image
+                        source={{ uri: photo.poster }}
+                        resizeMode="contain"
+                        style={[StyleSheet.absoluteFill, { opacity: 0.5 }]}
+                      />
+                    )}
+                    <MediaVideo url={photo.full} poster={photo.poster} active={index === viewingPhoto} />
+                  </>
+                ) : photo ? (
                   <Image
                     source={{ uri: photo.full }}
                     resizeMode="contain"
@@ -994,7 +1131,7 @@ export function TripModals({ modal, onChangeModal }: Props) {
                       i === index && value === photo ? null : value
                     ))}
                   />
-                ) : <Text style={{ color: '#fff' }}>Photo unavailable</Text>}
+                ) : <Text style={{ color: '#fff' }}>Media unavailable</Text>}
               </View>
             )}
           />
@@ -1068,6 +1205,8 @@ const styles = StyleSheet.create({
   viewerHeader: { paddingBottom: 8, flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20 },
   viewerList: { flex: 1 },
   viewerPage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  videoBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.6)' },
+  videoBadgeText: { color: '#ffffff', fontSize: 11, fontWeight: '600' },
   viewerImage: { width: '100%', height: '78%' },
   viewerClose: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
   viewerCount: { position: 'absolute', bottom: 38, alignSelf: 'center', color: '#ffffff', fontSize: 14, fontWeight: '600' },

@@ -1,26 +1,90 @@
 'use client'
 
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { UploadCloud, X } from 'lucide-react'
+import { customerUploadError, isVideoUpload } from '@/lib/wanderwheel/mediaLimits'
+
+function readVideoDuration(file: File): Promise<number | null> {
+  if (!isVideoUpload(file.type, file.name) || typeof URL.createObjectURL !== 'function')
+    return Promise.resolve(null)
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const video = document.createElement('video')
+    const finish = (seconds: number | null) => {
+      clearTimeout(timer)
+      video.onloadedmetadata = video.onerror = null
+      video.removeAttribute('src')
+      URL.revokeObjectURL(url)
+      resolve(seconds)
+    }
+    // Browsers that cannot read the file leave validation to the server.
+    const timer = setTimeout(() => finish(null), 3000)
+    video.preload = 'metadata'
+    video.onloadedmetadata = () => finish(Number.isFinite(video.duration) ? video.duration : null)
+    video.onerror = () => finish(null)
+    video.src = url
+  })
+}
 
 export function MediaUploadField({
   value,
   onChange,
   disabled = false,
   label = 'Photos and videos',
+  onUpgrade,
 }: {
   value: File[]
   onChange: (files: File[]) => void
   disabled?: boolean
   label?: string
+  /** When set, uploads are locked and selecting the field calls this instead. */
+  onUpgrade?: () => void
 }) {
   const id = useId()
-  const input = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
-  const addFiles = (files: File[]) => {
-    const remaining = Math.max(0, 20 - value.length)
-    onChange([...value, ...files].slice(0, value.length + remaining))
+  const [problem, setProblem] = useState('')
+  const latest = useRef(value)
+  useEffect(() => {
+    latest.current = value
+  }, [value])
+
+  const addFiles = async (files: File[]) => {
+    const errors = await Promise.all(
+      files.map(async (file) => {
+        const details = { size: file.size, mimeType: file.type, name: file.name }
+        return (
+          customerUploadError(details) ??
+          customerUploadError({ ...details, durationSeconds: await readVideoDuration(file) })
+        )
+      }),
+    )
+    const rejected = errors.findIndex(Boolean)
+    setProblem(rejected < 0 ? '' : `${files[rejected].name}: ${errors[rejected]}`)
+    const accepted = files.filter((_, index) => !errors[index])
+    if (accepted.length) onChange([...latest.current, ...accepted].slice(0, 20))
   }
+
+  if (onUpgrade)
+    return (
+      <div className="journal-upload-field">
+        <span className="journal-upload-label">{label}</span>
+        <button
+          type="button"
+          className="journal-upload-drop is-locked"
+          disabled={disabled}
+          onClick={onUpgrade}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault()
+            if (!disabled) onUpgrade()
+          }}
+        >
+          <UploadCloud aria-hidden size={24} />
+          <span>Photos and videos are a Pro feature</span>
+          <small>Upgrade to Pro to attach media to stops and rides</small>
+        </button>
+      </div>
+    )
 
   return (
     <div className="journal-upload-field">
@@ -35,26 +99,30 @@ export function MediaUploadField({
         onDrop={(event) => {
           event.preventDefault()
           setDragging(false)
-          if (!disabled) addFiles(Array.from(event.dataTransfer.files))
+          if (!disabled) void addFiles(Array.from(event.dataTransfer.files))
         }}
       >
         <UploadCloud aria-hidden size={24} />
         <span>Drag &amp; drop photos or videos here, or <u>browse</u></span>
-        <small>Images and videos · Up to 20 files per entry</small>
+        <small>Photos up to 15MB · MP4 or MOV up to 60 seconds and 100MB</small>
         <input
-          ref={input}
           id={id}
           type="file"
-          accept="image/*,video/*"
+          accept="image/*,video/mp4,video/quicktime,.mov,.m4v"
           multiple
           disabled={disabled}
           onChange={(event) => {
-            addFiles(Array.from(event.currentTarget.files ?? []))
+            void addFiles(Array.from(event.currentTarget.files ?? []))
             event.currentTarget.value = ''
           }}
           aria-label={label}
         />
       </div>
+      {problem && (
+        <p className="journal-upload-error" role="alert">
+          {problem}
+        </p>
+      )}
       {value.length > 0 && (
         <ul className="journal-upload-list" aria-live="polite">
           {value.map((file, index) => (

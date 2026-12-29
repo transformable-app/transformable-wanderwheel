@@ -39,6 +39,8 @@ import {
   type InviteRole,
 } from '@/lib/wanderwheel/client'
 import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
+import { MEDIA_UPGRADE_MESSAGE } from '@/lib/wanderwheel/mediaLimits'
+import { canUploadJournalMedia } from '@/lib/wanderwheel/pricing'
 import { Logo, Poster } from './Artwork'
 import { landscape } from './scene'
 import { createUseWeather } from '@/lib/wanderwheel/createUseWeather'
@@ -54,6 +56,18 @@ import bundledDemo from '@/lib/wanderwheel/demoSnapshot.json'
 import { instant } from '@/lib/wanderwheel/localTime'
 import { rebaseDemoSnapshot, type DemoSnapshot } from '@/lib/wanderwheel/demoTrip'
 const api = wanderwheel('')
+// Upload one file at a time so several videos are not buffered by the server at once.
+async function uploadJournalMedia(files: File[]) {
+  const ids: string[] = []
+  try {
+    for (const file of files) ids.push((await api.uploadMedia(file, file.name)).id)
+  } catch (e) {
+    if (e instanceof MobileError && e.status === 402)
+      throw new MobileError(402, 'MEDIA_SUBSCRIPTION_REQUIRED')
+    throw e
+  }
+  return ids
+}
 function approxDistKm(a: number[], b: number[]) {
   const toRad = (deg: number) => (deg * Math.PI) / 180
   const dLat = toRad(b[1] - a[1])
@@ -264,7 +278,9 @@ export default function Journal({
     [filter, setFilter] = useState('All'),
     [error, report] = useState(''),
     [busy, setBusy] = useState(false),
-    [signed, sign] = useState(false)
+    [signed, sign] = useState(false),
+    [canUploadMedia, setCanUploadMedia] = useState(false)
+  const [mediaUpgradeOpen, setMediaUpgradeOpen] = useState(false)
   const [followerId, setFollowerId] = useState<string>()
   const [inviteStatus, setInviteStatus] = useState('')
   const [trips, list] = useState<{ id: string; title: string; slug?: string | null }[]>([])
@@ -467,6 +483,8 @@ export default function Journal({
     window.location.assign(path)
     return true
   }, [checkoutRedirectPath])
+  const promptMediaUpgrade = useCallback(() => setMediaUpgradeOpen(true), [])
+  const mediaUploadLocked = !guest && signed && !canUploadMedia
   const run = useCallback(async (fn: () => Promise<void>) => {
     setBusy(true)
     report('')
@@ -475,6 +493,14 @@ export default function Journal({
     } catch (e) {
       if (e instanceof MobileError && e.code === 'FREE_TRIP_LIMIT_REACHED') {
         report('You’ve used all five free trips. Upgrade on /pricing to plan unlimited trips.')
+        return
+      }
+      if (e instanceof MobileError && e.code === 'MEDIA_SUBSCRIPTION_REQUIRED') {
+        setCanUploadMedia(false)
+        setUploadFiles([])
+        setDetailFiles([])
+        report(MEDIA_UPGRADE_MESSAGE + ' Your media was removed. Upgrade on /pricing.')
+        setMediaUpgradeOpen(true)
         return
       }
       report(
@@ -525,6 +551,13 @@ export default function Journal({
       setFollowerId(followerId)
       list(docs)
       sign(true)
+      try {
+        const me = await api.me()
+        setCanUploadMedia(canUploadJournalMedia(me))
+      } catch {
+        // The server still enforces access if the account status is unavailable.
+        setCanUploadMedia(true)
+      }
       if (maybeRedirectCheckout()) return
       let key =
         id || invitedTripId || (tripSlug ? docs.find((t) => t.slug === tripSlug)?.id : docs[0]?.id)
@@ -1059,16 +1092,14 @@ export default function Journal({
     }
     const client = api.trip(trip.id)
     const discoveryId = item?.discoveryId || (!existing ? item?.id : undefined)
-    const files = uploadFiles.filter((file) => file.size > 0)
+    const files = guest ? [] : uploadFiles.filter((file) => file.size > 0)
     if ((item?.mediaIds?.length ?? 0) + files.length > 20)
-      throw Error('An entry can have up to 20 photos.')
+      throw Error('An entry can have up to 20 media files.')
     const mediaIds = guest
       ? []
       : [
           ...(item?.mediaIds ?? []),
-          ...(await Promise.all(
-            files.map(async (file) => (await api.uploadMedia(file, file.name)).id),
-          )),
+          ...(await uploadJournalMedia(files)),
         ]
     if (panel === 'Log ride') {
       const body = {
@@ -1494,7 +1525,7 @@ export default function Journal({
                       <button
                         type="button"
                         className="trip-recap-photo"
-                        aria-label={`View photo ${photoIndex + 1} of ${galleryPhotos.length}: ${entry.name}`}
+                        aria-label={`View media ${photoIndex + 1} of ${galleryPhotos.length}: ${entry.name}`}
                         onClick={() => {
                           setViewerPhotos(galleryPhotos)
                           setGalleryIndex(photoIndex)
@@ -1739,14 +1770,14 @@ export default function Journal({
               </p>
               {item.note && <p>{item.note}</p>}
               {item.mediaIds?.length ? (
-                <section className="journal-item-gallery" aria-label={`${item.name} photos`}>
+                <section className="journal-item-gallery" aria-label={`${item.name} media`}>
                   {item.mediaIds.map((mediaId, itemPhotoIndex, ids) => {
                     return (
                       <button
                         key={mediaId}
                         type="button"
                         className="journal-item-photo"
-                        aria-label={`View ${item.name} photo ${itemPhotoIndex + 1} of ${ids.length}`}
+                        aria-label={`View ${item.name} media ${itemPhotoIndex + 1} of ${ids.length}`}
                         onClick={() => {
                           setViewerPhotos(ids.map((id) => ({ entry: item, mediaId: id })))
                           setGalleryIndex(itemPhotoIndex)
@@ -1765,8 +1796,15 @@ export default function Journal({
                     onChange={setDetailFiles}
                     disabled={busy}
                     label="Add photos or videos"
+                    onUpgrade={mediaUploadLocked ? promptMediaUpgrade : undefined}
                   />
-                  {detailFiles.length > 0 && (
+                  {mediaUploadLocked && (
+                    <p className="journal-upload-upgrade">
+                      <strong>Bring your journey to life</strong> —{' '}
+                      <Link href="/pricing">Upgrade to Pro</Link> to add photos and videos.
+                    </p>
+                  )}
+                  {detailFiles.length > 0 && canUploadMedia && (
                     <Button
                       type="button"
                       disabled={busy}
@@ -1774,11 +1812,7 @@ export default function Journal({
                         void run(async () => {
                           if ((item.mediaIds?.length ?? 0) + detailFiles.length > 20)
                             throw Error('An entry can have up to 20 media files.')
-                          const added = await Promise.all(
-                            detailFiles.map(
-                              async (file) => (await api.uploadMedia(file, file.name)).id,
-                            ),
-                          )
+                          const added = await uploadJournalMedia(detailFiles)
                           const mediaIds = [...new Set([...(item.mediaIds ?? []), ...added])]
                           const client = api.trip(trip.id)
                           if (item.kind === 'ride')
@@ -2374,7 +2408,20 @@ export default function Journal({
                     <Input name="note" defaultValue={item?.note || ''} maxLength={4000} />
                   </label>
                   {(panel === 'Log stop' || panel === 'Log ride') && !guest && (
-                    <MediaUploadField value={uploadFiles} onChange={setUploadFiles} />
+                    <>
+                      <MediaUploadField
+                        value={uploadFiles}
+                        onChange={setUploadFiles}
+                        disabled={busy}
+                        onUpgrade={mediaUploadLocked ? promptMediaUpgrade : undefined}
+                      />
+                      {mediaUploadLocked && (
+                        <p className="journal-upload-upgrade">
+                          <strong>Bring your journey to life</strong> —{' '}
+                          <Link href="/pricing">Upgrade to Pro</Link> to add photos and videos.
+                        </p>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -2399,6 +2446,24 @@ export default function Journal({
           )}
         </DialogContent>
       </Dialog>
+      <Dialog open={mediaUpgradeOpen} onOpenChange={setMediaUpgradeOpen}>
+        <DialogContent className="sheet">
+          <DialogTitle>Bring your journey to life</DialogTitle>
+          <DialogDescription>
+            Upgrade to Wanderwheel Pro to add photos and videos to stops and rides in your trip
+            journal.
+          </DialogDescription>
+          <Button
+            type="button"
+            onClick={() => window.location.assign(new URL('/api/wanderwheel/checkout', location.origin))}
+          >
+            Upgrade to Pro
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/pricing">View pricing</Link>
+          </Button>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={selectedPhoto !== null}
         onOpenChange={(open) => {
@@ -2413,12 +2478,12 @@ export default function Journal({
             <>
               <DialogTitle>{selectedPhoto.entry.name}</DialogTitle>
               <DialogDescription id="trip-photo-description">
-                {selectedPhoto.entry.note || selectedPhoto.entry.kind} · Photo{' '}
+                {selectedPhoto.entry.note || selectedPhoto.entry.kind} ·{' '}
                 {(galleryIndex ?? 0) + 1} of {viewerPhotos.length}
               </DialogDescription>
               <JournalPhoto mediaId={selectedPhoto.mediaId} alt={selectedPhoto.entry.name} full />
               {viewerPhotos.length > 1 && (
-                <nav className="trip-photo-viewer-nav" aria-label="Photo navigation">
+                <nav className="trip-photo-viewer-nav" aria-label="Media navigation">
                   <Button
                     type="button"
                     variant="outline"
@@ -2427,7 +2492,7 @@ export default function Journal({
                         ((galleryIndex ?? 0) - 1 + viewerPhotos.length) % viewerPhotos.length,
                       )
                     }
-                    aria-label="Previous photo"
+                    aria-label="Previous media"
                   >
                     <ChevronLeft aria-hidden="true" /> Previous
                   </Button>
@@ -2437,7 +2502,7 @@ export default function Journal({
                     onClick={() =>
                       setGalleryIndex(((galleryIndex ?? 0) + 1) % viewerPhotos.length)
                     }
-                    aria-label="Next photo"
+                    aria-label="Next media"
                   >
                     Next <ChevronRight aria-hidden="true" />
                   </Button>

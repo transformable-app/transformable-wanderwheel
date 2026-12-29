@@ -92,6 +92,8 @@ For paid account checkout, send Stripe's `checkout.session.completed` and `check
 
 Payload's job runner uses `PAYLOAD_JOBS_AUTORUN` and `PAYLOAD_JOBS_AUTORUN_CRON`. Enable autorun on only one production replica.
 
+Customer video uploads are saved with `processingStatus: pending` on the Media record. The `processJournalVideos` job converts them to H.264 MP4 and adds a thumbnail. It starts right after an upload and also checks every minute. A watchdog releases videos stuck in processing for more than 10 minutes, and transient failures are tried up to three times. This worker runs even when `PAYLOAD_JOBS_AUTORUN` is unset; set it to `false` to turn the worker off on an instance.
+
 ## Docker deployment
 
 [docker-compose.yml](docker-compose.yml) runs the published Wanderwheel image and MongoDB, with persistent volumes for the database and uploaded media.
