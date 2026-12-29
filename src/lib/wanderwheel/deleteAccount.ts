@@ -18,6 +18,35 @@ export function canSelfDeleteWanderwheelAccount(user: { roleNames?: string[] | n
   return names.every((name) => SELF_DELETE_ROLES.has(name))
 }
 
+async function hasJournalDependencies(
+  payload: Payload,
+  userId: string,
+  email: string,
+  req: PayloadRequest,
+) {
+  const owned = { creator: { equals: userId } }
+  for (const collection of ['trips', 'trip-shares', 'stops', 'rides'] as const) {
+    const or: Where[] = [owned]
+    if (collection === 'trips') {
+      or.push(
+        { 'members.user': { equals: userId } },
+        {
+          'inviteState.pending.email': { equals: email.trim().toLowerCase() },
+        },
+      )
+    }
+    if (collection === 'trip-shares') or.push({ recipients: { in: [userId] } })
+    const { totalDocs } = await payload.count({
+      collection,
+      where: { or },
+      req,
+      overrideAccess: true,
+    })
+    if (totalDocs !== 0) return true
+  }
+  return false
+}
+
 async function assertBulkDelete(
   payload: Payload,
   collection: 'stops' | 'rides' | 'trip-shares' | 'trips',
@@ -32,6 +61,62 @@ async function assertBulkDelete(
     overrideAccess: true,
   })
   if (result.errors.length) throw new Error('Incomplete account cleanup')
+}
+
+// Without a transaction, keep the user and parent trips until their dependents
+// are gone. Each step can run again after an interruption. Atomic pulls preserve
+// concurrent additions by other members of a shared journal.
+export async function deleteStandaloneAccount(
+  payload: Payload,
+  userId: string,
+  email: string,
+  req: PayloadRequest,
+) {
+  const address = email.trim().toLowerCase()
+  if (await hasJournalDependencies(payload, userId, address, req)) {
+    const db = payload.db.collections
+    const other = { creator: { $ne: userId } }
+    await db.trips.updateMany(
+      { ...other, 'members.user': userId },
+      { $pull: { members: { user: userId } }, $inc: { revision: 1 } },
+    )
+    await db.trips.updateMany(
+      { ...other, 'inviteState.pending.email': address },
+      {
+        $pull: { 'inviteState.pending': { email: address } },
+        $set: { 'inviteState.version': randomUUID() },
+        $inc: { revision: 1 },
+      },
+    )
+    const shares = db['trip-shares']
+    await shares.deleteMany({ ...other, recipients: { $all: [userId], $size: 1 } })
+    await shares.updateMany(
+      { ...other, recipients: userId, 'recipients.1': { $exists: true } },
+      { $pull: { recipients: userId }, $inc: { revision: 1 } },
+    )
+
+    const owned = { creator: { equals: userId } }
+    const trips = await payload.find({
+      collection: 'trips',
+      where: owned,
+      select: { creator: true },
+      depth: 0,
+      pagination: false,
+      req,
+      overrideAccess: true,
+    })
+    const ids = trips.docs.map(({ id }) => id)
+    const children = ids.length ? { or: [owned, { trip: { in: ids } }] } : owned
+    for (const collection of ['trip-shares', 'rides', 'stops'] as const) {
+      await assertBulkDelete(payload, collection, children, req)
+    }
+    if (ids.length)
+      await assertBulkDelete(payload, 'trips', { and: [owned, { id: { in: ids } }] }, req)
+    if (await hasJournalDependencies(payload, userId, address, req)) {
+      throw new Error('Account cleanup incomplete')
+    }
+  }
+  await payload.delete({ collection: 'users', id: userId, req, overrideAccess: true })
 }
 
 export async function deleteWanderwheelAccountData(

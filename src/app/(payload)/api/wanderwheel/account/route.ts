@@ -11,6 +11,7 @@ import { checkoutConfig, inviteEmail } from '@/lib/wanderwheel/accountCheckout'
 import {
   canSelfDeleteWanderwheelAccount,
   deleteWanderwheelAccountData,
+  deleteStandaloneAccount,
 } from '@/lib/wanderwheel/deleteAccount'
 
 export async function GET() {
@@ -132,18 +133,26 @@ export async function DELETE(request: Request) {
 
   const req = await createLocalReq({ user, context: { deletingWanderwheelAccount: true } }, payload)
   const transaction = await initTransaction(req)
-  if (!transaction)
-    return Response.json(
-      { error: 'Account deletion is temporarily unavailable. Please try again.' },
-      { status: 503 },
-    )
-
   try {
+    if (!transaction) {
+      // Payload's Mongo adapter sets transactionOptions to false on standalone
+      // connections. An unexplained transaction failure must still fail closed.
+      const options: unknown = payload.db?.transactionOptions
+      if (options === false && !(await req.transactionID)) {
+        delete req.transactionID
+        await deleteStandaloneAccount(payload, user.id, login.user.email, req)
+        return Response.json({ ok: true })
+      }
+      return Response.json(
+        { error: 'Account deletion is temporarily unavailable. Please try again.' },
+        { status: 503 },
+      )
+    }
     await deleteWanderwheelAccountData(payload, user.id, req)
     await commitTransaction(req)
     return Response.json({ ok: true })
   } catch {
-    await killTransaction(req)
+    if (transaction) await killTransaction(req)
     return Response.json({ error: 'Account deletion failed. Please try again.' }, { status: 500 })
   }
 }
