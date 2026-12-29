@@ -6,6 +6,7 @@ import type { Trip } from '@/payload-types'
 import { instant } from './localTime'
 import { planDay } from './dayPlan'
 import { haversineM } from './fuel'
+import { planStops } from './planStops'
 import { readPlanState } from './planChat'
 import { hasPlacesApiKey, searchPlacesNearby } from './places'
 import { refineDayCenters, routeDays, type RefinedDay } from './routeDays'
@@ -37,7 +38,7 @@ export async function publishTripPlan(
   const { docs: rides } = await payload.find({ ...scope, collection: 'rides' })
   const chat = readPlanState(trip.planChat)
   const used = new Set<string>()
-  const existing = stops.map((stop) => {
+  const existing = planStops(trip, chat, stops).map((stop) => {
     const overlay = chat.stops.find((p) => p.id === stop.id && p.baseRevision === stop.revision)
     const entry = overlay?.body ?? savedStop.parse(stop.body)
     used.add(entry.discoveryId ?? entry.name)

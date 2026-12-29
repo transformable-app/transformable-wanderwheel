@@ -38,6 +38,7 @@ const updateOne = vi.fn(async (query, update) => {
   trip.revision++
   return { matchedCount: 1 }
 })
+let standalone = false
 let savedStops: (typeof stop)[]
 let rides: object[]
 const createStops = vi.fn(async (docs: { _id: string }[]) => {
@@ -70,6 +71,7 @@ const userUpdateOne = vi.fn(async (filter: { $or?: PromptClause[] }, update: { $
 })
 const freeUser = { tier: 'free', source: 'manual', expiresAt: null }
 beforeEach(() => {
+  standalone = false
   vi.clearAllMocks()
   freePromptsUsed = undefined
   trip = {
@@ -116,32 +118,35 @@ beforeEach(() => {
   })
 })
 async function call(
-  action: 'chat' | 'rollback' | 'versions',
+  action: 'chat' | 'rollback' | 'versions' | 'day',
   body?: object,
   revision = trip.revision,
   userId = uid,
   entitlements?: { tier: string; source?: string; expiresAt?: string | null },
 ) {
-  const path = '/mobile/v1/trips/:trip/plan/' + action
+  const path =
+    action === 'day' ? '/mobile/v1/trips/:trip/days/:day' : '/mobile/v1/trips/:trip/plan/' + action
   const endpoint = mobileEndpoints.find((e) => e.path === path)!
   const request = {
     user: { id: userId, collection: 'users', roleNames: [], entitlements },
     context: {},
-    routeParams: { trip: tripId },
+    routeParams: { trip: tripId, day: 'day-1' },
     url: 'http://localhost/api/mobile/v1/trips/' + tripId + '/plan/' + action,
-    method: action === 'versions' ? 'GET' : 'POST',
+    method: action === 'day' || action === 'versions' ? 'GET' : 'POST',
     headers: new Headers({ 'If-Match': '"' + revision + '"' }),
     json: async () => body,
     payload: {
       db: {
-        beginTransaction: async () => 'tx',
+        transactionOptions: standalone ? false : {},
+        beginTransaction: async () => (standalone ? null : 'tx'),
         commitTransaction: vi.fn(),
         rollbackTransaction: vi.fn(),
         sessions: { tx: {} },
         collections: {
-          trips: { updateOne }, users: { updateOne: userUpdateOne },
+          trips: { updateOne },
+          users: { updateOne: userUpdateOne },
           stops: { create: createStops, deleteOne: deleteStop },
-          rides: { exists: () => ({ session: async () => null }) },
+          rides: { exists: () => (standalone ? null : { session: async () => null }) },
         },
       },
       logger: { error: vi.fn() },
@@ -151,8 +156,9 @@ async function call(
             ? [structuredClone(trip)]
             : collection === 'stops'
               ? structuredClone(savedStops)
-              : collection === 'rides' ? rides
-              : [],
+              : collection === 'rides'
+                ? rides
+                : [],
       }),
     },
   } as unknown as PayloadRequest
@@ -299,3 +305,33 @@ it.each(['photos', 'ride', 'visited'])(
     expect(freePromptsUsed).toBe(0)
   },
 )
+
+it('saves, reloads, edits and rolls back stop changes without Mongo sessions', async () => {
+  standalone = true
+  const addedId = 'e'.repeat(24)
+  vi.mocked(revisePlan).mockImplementationOnce(async (_, current) => ({
+    reply: 'Replaced lunch',
+    snapshot: {
+      ...current,
+      stops: [
+        {
+          id: addedId,
+          baseRevision: 0,
+          revision: 1,
+          body: { ...stop.body, name: 'Museum' },
+        },
+      ],
+    },
+  }))
+  const edited = await call('chat', { message: 'Replace lunch with a museum' })
+  expect(edited.status).toBe(200)
+  expect((await call('day')).data.timeline).toMatchObject([{ id: addedId, name: 'Museum' }])
+  expect((await call('chat', { message: 'Move the museum later' })).status).toBe(200)
+  expect((await call('day')).data.timeline).toMatchObject([
+    { id: addedId, scheduledAt: '2026-06-16T20:00:00Z' },
+  ])
+  expect((await call('rollback', { versionId: edited.data.versions[0].id })).status).toBe(200)
+  expect((await call('day')).data.timeline).toMatchObject([{ id: stopId, name: 'Lunch' }])
+  expect(deleteStop).not.toHaveBeenCalled()
+  expect(createStops).not.toHaveBeenCalled()
+})

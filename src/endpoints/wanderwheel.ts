@@ -1,3 +1,4 @@
+import { planStops } from '@/lib/wanderwheel/planStops'
 import type { Endpoint, PayloadRequest, Where } from 'payload'
 import { initTransaction, commitTransaction, killTransaction } from 'payload'
 import { deleteTripChildren, unlinkStopRides } from '@/collections/Wanderwheel'
@@ -688,6 +689,7 @@ async function handle(req: PayloadRequest, action: string) {
       ? { creator: uid }
       : { members: { $elemMatch: { user: uid, role: 'editor' } } }
   const chat = readPlanState(t.planChat)
+  const embedded = (key: string) => planStops(t, chat, []).find((stop) => stop.id === key)
   const effectiveStop = (stop: Stop) => {
     const overlay = chat.stops.find((s) => s.id === stop.id && s.baseRevision === stop.revision)
     return overlay
@@ -702,16 +704,23 @@ async function handle(req: PayloadRequest, action: string) {
     const collection =
       action === 'stopDelete' ? 'stops' : action === 'rideDelete' ? 'rides' : 'trips'
     const key = collection === 'trips' ? trip : objectId.parse(p.key)
+    const virtual = collection === 'stops' ? embedded(key) : undefined
     const record =
-      collection === 'trips'
+      virtual ??
+      (collection === 'trips'
         ? t
         : await payload.findByID({
             ...opts,
             collection,
             id: key,
             disableErrors: true,
-          })
+          }))
     if (!record || ('trip' in record && id(record.trip) !== trip)) fail()
+    if (
+      collection === 'stops' &&
+      chat.hiddenStops?.some((s) => s.id === key && s.baseRevision === record.revision)
+    )
+      fail()
     const overlay =
       collection === 'stops'
         ? chat.stops.find((stop) => stop.id === key && stop.baseRevision === record.revision)
@@ -741,7 +750,7 @@ async function handle(req: PayloadRequest, action: string) {
         where: { trip: { equals: trip } },
         pagination: false,
       })
-      removedStops = docs.filter((stop) => effectiveStop(stop).dayId === p.day)
+      removedStops = planStops(t, chat, docs).filter((stop) => effectiveStop(stop).dayId === p.day)
     }
     const started = await initTransaction(req)
     try {
@@ -754,6 +763,7 @@ async function handle(req: PayloadRequest, action: string) {
             $set: {
               body: nextBody,
               planChat: {
+                ...chat,
                 stops: chat.stops.filter((stop) => !removedStops.some((old) => old.id === stop.id)),
                 versions: [],
               },
@@ -787,6 +797,7 @@ async function handle(req: PayloadRequest, action: string) {
             {
               $set: {
                 planChat: {
+                  ...chat,
                   stops: chat.stops.filter((stop) => stop.id !== key),
                   versions: [],
                 },
@@ -806,14 +817,16 @@ async function handle(req: PayloadRequest, action: string) {
           )
         }
         // Atomic compare-and-delete: stale clients cannot delete a newer entry.
-        const result = await db[collection].deleteOne(
-          {
-            _id: key,
-            revision: record.revision,
-            ...(collection === 'trips' ? { creator: uid } : { trip }),
-          },
-          { session },
-        )
+        const result = virtual
+          ? { deletedCount: 1 }
+          : await db[collection].deleteOne(
+              {
+                _id: key,
+                revision: record.revision,
+                ...(collection === 'trips' ? { creator: uid } : { trip }),
+              },
+              { session },
+            )
         if (!result.deletedCount) fail(412, 'REVISION_CONFLICT')
         if (collection === 'trips') await deleteTripChildren(trip, req)
         else if (collection === 'stops') await unlinkStopRides(key, req)
@@ -867,7 +880,7 @@ async function handle(req: PayloadRequest, action: string) {
       ])
       const current: PlanSnapshot = {
         body: data,
-        stops: stops.map((stop) => ({
+        stops: planStops(t, chat, stops).map((stop) => ({
           id: stop.id,
           baseRevision: stop.revision,
           revision: effectiveStop(stop).revision,
@@ -905,7 +918,8 @@ async function handle(req: PayloadRequest, action: string) {
           if (now ? now.baseRevision !== stop.baseRevision : !aiRemoved.has(stop.id))
             fail(412, 'PLAN_ENTRIES_CHANGED')
           if (!now) delete stop.body.mediaIds
-          else stop.body.mediaIds = now.body.mediaIds
+          else if (now.body.mediaIds) stop.body.mediaIds = now.body.mediaIds
+          else delete stop.body.mediaIds
         }
         next.stops.push(
           ...current.stops.filter(
@@ -995,7 +1009,12 @@ async function handle(req: PayloadRequest, action: string) {
         next.body.plannedDistanceM = fetched?.distanceM ?? 0
         if (fetched) next.body.route = fetched.route
       }
-      for (const stop of added) stop.baseRevision ||= 1
+      const standalone =
+        !(payload.db as MongooseAdapter).transactionOptions ||
+        Boolean(chat.hiddenStops || chat.stops.some((stop) => stop.baseRevision === 0))
+      if (!standalone) {
+        for (const stop of added) stop.baseRevision ||= 1
+      }
       next.stops = next.stops.map((stop) => ({
         ...stop,
         revision: (revision + 1) * 1000000 + stop.baseRevision,
@@ -1020,8 +1039,27 @@ async function handle(req: PayloadRequest, action: string) {
       })
       if (versions.length > 200 || Buffer.byteLength(JSON.stringify(versions)) > 8000000)
         fail(409, 'PLAN_VERSION_LIMIT')
-      const fields = { body: next.body, planChat: { stops: next.stops, versions } }
-      if (!added.length && !removed.length) {
+      const hiddenStops = [
+        ...(chat.hiddenStops ?? []).filter((old) => !next.stops.some((s) => s.id === old.id)),
+        ...removed
+          .filter((s) => s.baseRevision > 0)
+          .map(({ id, baseRevision }) => ({ id, baseRevision })),
+      ]
+      const fields = {
+        body: next.body,
+        planChat: { stops: next.stops, versions, ...(standalone ? { hiddenStops } : {}) },
+      }
+      if (standalone || (!added.length && !removed.length)) {
+        if (standalone && removed.length) {
+          const linked = await db.rides.exists({
+            trip,
+            $or: [
+              { stop: { $in: removed.map((s) => s.id) } },
+              { 'body.stopId': { $in: removed.map((s) => s.id) } },
+            ],
+          })
+          if (linked) fail(422, 'LOGGED_ACTIVITY_PROTECTED')
+        }
         await conditional('trips', trip, revision, fields, managerFilter)
       } else {
         const started = await initTransaction(req)
@@ -1117,7 +1155,7 @@ async function handle(req: PayloadRequest, action: string) {
       where: { trip: { equals: trip } },
       pagination: false,
     })
-    const visits = docs
+    const visits = planStops(t, chat, docs)
       .map(effectiveStop)
       .map((stop) => serializeStop(stop))
       .filter(
@@ -1357,7 +1395,7 @@ async function handle(req: PayloadRequest, action: string) {
       payload.find({ ...opts, collection: 'rides', where, pagination: false }),
     ])
     const done = new Set(rides.map((r) => r.stop && id(r.stop)))
-    const timeline = stops
+    const timeline = planStops(t, chat, stops)
       .map(effectiveStop)
       .filter((d) => !day || d.dayId === day.id)
       .map((d) => serializeStop(d, done.has(d.id)))
@@ -1484,6 +1522,8 @@ async function handle(req: PayloadRequest, action: string) {
   }
   if (info.myRole === 'viewer') fail(403, 'EDITOR_REQUIRED')
   async function existing(key: string) {
+    const virtual = embedded(key)
+    if (virtual) return effectiveStop(virtual)
     const doc = await payload.findByID({
       ...opts,
       collection: 'stops',
@@ -1491,6 +1531,7 @@ async function handle(req: PayloadRequest, action: string) {
       disableErrors: true,
     })
     if (!doc || id(doc.trip) !== trip) fail()
+    if (chat.hiddenStops?.some((s) => s.id === key && s.baseRevision === doc.revision)) fail()
     return effectiveStop(doc)
   }
   function validateDay(key: string, ...times: (string | undefined)[]) {
@@ -1564,7 +1605,7 @@ async function handle(req: PayloadRequest, action: string) {
           const transaction = await req.transactionID
           const session =
             transaction == null ? undefined : (payload.db as MongooseAdapter).sessions[transaction]
-          if (session) {
+          if (session && !embedded(body.stopId)) {
             const locked = await db.stops.updateOne(
               { _id: body.stopId, trip },
               { $currentDate: { updatedAt: true } },

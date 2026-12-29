@@ -124,11 +124,44 @@ it('rejects setting a new or changed day date in the past', async () => {
 it('assigns journal IDs to new stops and allows removal of an unprotected stop', async () => {
   const body = { ...current.stops[0].body, name: 'Museum', kind: 'stop' }
   vi.mocked(generateStructuredJson).mockResolvedValue({
-    reply: 'Replaced', plan: { ...current.body, stops: [{ body }] },
+    reply: 'Replaced',
+    plan: { stops: [{ body }], removeStopIds: [current.stops[0].id] },
   })
   const { snapshot } = await revisePlan('Replace the trail with a museum', current, [])
   expect(snapshot?.stops).toHaveLength(1)
   expect(snapshot?.stops[0].id).toMatch(/^[a-f0-9]{24}$/)
   expect(snapshot?.stops[0].id).not.toBe(current.stops[0].id)
   expect(snapshot?.stops[0].body).toEqual(body)
+})
+
+it('reads legacy optional nulls and preserves omitted fields on partial edits', async () => {
+  const { readPlanState } = await import('@/lib/wanderwheel/planChat')
+  const old = current.stops[0]
+  const state = readPlanState({
+    versions: [],
+    stops: [{ ...old, body: { ...old.body, mediaIds: null, visitedAt: null } }],
+  })
+  expect(state.stops).toEqual(current.stops)
+  vi.mocked(generateStructuredJson).mockResolvedValue({
+    reply: 'Renamed',
+    plan: { stops: [{ id: old.id, body: { name: 'New trail' } }] },
+  })
+  const { snapshot } = await revisePlan('Rename the trail', current, [])
+  expect(snapshot?.stops[0].body).toEqual({ ...old.body, name: 'New trail' })
+  expect(Object.values(snapshot!.stops[0].body)).not.toContain(undefined)
+})
+
+it('keeps omitted stops and rejects explicit removal of ride-linked stops', async () => {
+  vi.mocked(generateStructuredJson).mockResolvedValueOnce({
+    reply: 'Renamed trip', plan: { title: 'Chicago' },
+  })
+  const { snapshot } = await revisePlan('Rename trip', current, [])
+  expect(snapshot?.stops).toEqual(current.stops)
+  const id = current.stops[0].id
+  vi.mocked(generateStructuredJson).mockResolvedValueOnce({
+    reply: 'Removed', plan: { removeStopIds: [id] },
+  })
+  await expect(revisePlan('Remove trail', current, [], undefined, [id])).rejects.toThrow(
+    'PLAN_STOPS_PROTECTED',
+  )
 })
