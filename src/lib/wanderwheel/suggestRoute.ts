@@ -5,6 +5,7 @@ import { getCached, setCached } from './cache'
 import { fetchDirectionsRoute } from './directions'
 import { searchPlaces } from './geocode'
 import { generateStructuredJson, hasGeminiApiKey, GeminiError } from './gemini'
+import { sceneryOptions, scenerySchema } from './scenery'
 import { point, zone } from './schema'
 
 export const routeSuggestInput = z.strictObject({
@@ -26,6 +27,7 @@ const geminiDaySchema = z.strictObject({
   region: z.string().trim().min(1).max(100),
   title: z.string().trim().min(1).max(100),
   sceneKey: z.string().trim().max(60).optional(),
+  scenery: scenerySchema.optional().catch(undefined),
   rationale: z.string().trim().max(300).optional(),
 })
 
@@ -53,6 +55,7 @@ export type SuggestedRouteResult = {
     timeZone: string
     center: [number, number]
     sceneKey?: string
+    scenery?: z.infer<typeof scenerySchema>
   }>
   route: {
     type: 'LineString'
@@ -124,7 +127,7 @@ export async function suggestRoute(
     `Pace: ${parsed.pace}.`,
     parsed.interests?.length ? `Traveler interests: ${parsed.interests.join(', ')}.` : '',
     `Provide exactly ${parsed.dayCount} day entries in geographical progression along the route. The final day must arrive at ${destName}.`,
-    `Return JSON with "title", "rationale", and "days" (an array of exactly ${parsed.dayCount} items with "city", "region", "title", "sceneKey", and "rationale").`,
+    `Return JSON with "title", "rationale", and "days" (an array of exactly ${parsed.dayCount} items with "city", "region", "title", "sceneKey", "scenery", and "rationale"). For each day, include scenery with terrain, horizon, water, vegetation, architecture, accent, and palette using these allowed values: ${JSON.stringify(sceneryOptions)}.`,
   ]
     .filter(Boolean)
     .join('\n')
@@ -185,6 +188,7 @@ export async function suggestRoute(
       timeZone,
       center,
       ...(day.sceneKey ? { sceneKey: day.sceneKey } : {}),
+      ...(day.scenery ? { scenery: day.scenery } : {}),
     })
   }
 

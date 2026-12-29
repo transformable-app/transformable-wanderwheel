@@ -37,6 +37,15 @@ const current: PlanSnapshot = {
     },
   ],
 }
+const scenery = {
+  terrain: 'mountains',
+  horizon: 'peaks',
+  water: 'lake',
+  vegetation: 'pines',
+  architecture: 'cabins',
+  accent: 'bridge',
+  palette: 'alpine',
+} as const
 beforeEach(() => vi.clearAllMocks())
 it('changes an existing stop schedule and preserves distance, progress and identities', async () => {
   const { title, origin, originPoint, days } = current.body
@@ -151,15 +160,36 @@ it('reads legacy optional nulls and preserves omitted fields on partial edits', 
   expect(Object.values(snapshot!.stops[0].body)).not.toContain(undefined)
 })
 
+it('preserves omitted scenery only for the same destination and tolerates malformed AI artwork', async () => {
+  const saved = structuredClone(current)
+  saved.body.days[0].scenery = scenery
+  const day = current.body.days[0]
+  for (const candidate of [
+    day,
+    { ...day, scenery: { ...scenery, terrain: 'volcano' } },
+    { ...day, city: 'Evanston' },
+  ]) {
+    vi.mocked(generateStructuredJson).mockImplementationOnce(async ({ zodSchema }) =>
+      zodSchema!.parse({ reply: 'Updated', plan: { days: [candidate] } }),
+    )
+    const result = await revisePlan('Update the day', saved, [])
+    expect(result.snapshot?.body.days[0].scenery).toEqual(
+      candidate.city === day.city ? scenery : undefined,
+    )
+  }
+})
+
 it('keeps omitted stops and rejects explicit removal of ride-linked stops', async () => {
   vi.mocked(generateStructuredJson).mockResolvedValueOnce({
-    reply: 'Renamed trip', plan: { title: 'Chicago' },
+    reply: 'Renamed trip',
+    plan: { title: 'Chicago' },
   })
   const { snapshot } = await revisePlan('Rename trip', current, [])
   expect(snapshot?.stops).toEqual(current.stops)
   const id = current.stops[0].id
   vi.mocked(generateStructuredJson).mockResolvedValueOnce({
-    reply: 'Removed', plan: { removeStopIds: [id] },
+    reply: 'Removed',
+    plan: { removeStopIds: [id] },
   })
   await expect(revisePlan('Remove trail', current, [], undefined, [id])).rejects.toThrow(
     'PLAN_STOPS_PROTECTED',

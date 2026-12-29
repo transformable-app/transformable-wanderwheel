@@ -1,3 +1,5 @@
+import { sceneryLayers } from '@web/components/Journal/sceneryLayers'
+import type { Scenery } from '@web/lib/wanderwheel/scenery'
 import React, { useEffect } from 'react'
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg'
 import Animated, {
@@ -15,6 +17,7 @@ import { RadBikes } from './RadBikes'
 const AnimatedG = Animated.createAnimatedComponent(G)
 
 type PosterProps = {
+  scenery?: Scenery
   variation?: number
   scene?: number
   night?: boolean
@@ -26,7 +29,12 @@ type PosterProps = {
 function NV200({ night }: { night: boolean }) {
   const ink = '#152e34'
   return (
-    <G transform="translate(235 113) scale(1.01)" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+    <G
+      transform="translate(235 113) scale(1.01)"
+      stroke={ink}
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
       <Ellipse cx={111} cy={94} rx={135} ry={6} fill={ink} opacity={0.56} stroke="none" />
       <Path
         d="M6 80L8 21Q8 11 17 10Q67 6 126 10Q140 11 147 18L181 48L205 55Q216 59 216 74L215 84L8 85Z"
@@ -64,25 +72,17 @@ function NV200({ night }: { night: boolean }) {
           <Circle cx={x} cy={82} r={10} fill="#ced4c9" strokeWidth={2} />
           <Circle cx={x} cy={82} r={4} fill={ink} />
           {[0, 60, 120, 180, 240, 300].map((a) => (
-            <Circle
-              key={a}
-              cx={x}
-              cy={75}
-              r={1.3}
-              fill={ink}
-              transform={`rotate(${a} ${x} 82)`}
-            />
+            <Circle key={a} cx={x} cy={75} r={1.3} fill={ink} transform={`rotate(${a} ${x} 82)`} />
           ))}
         </G>
       ))}
-      {night && (
-        <Path d="M214 62l110 19v9l-110-23Z" opacity={0.4} fill="#ffe39e" stroke="none" />
-      )}
+      {night && <Path d="M214 62l110 19v9l-110-23Z" opacity={0.4} fill="#ffe39e" stroke="none" />}
     </G>
   )
 }
 
 export function Poster({
+  scenery,
   variation = 0,
   scene = 2,
   night = false,
@@ -96,6 +96,7 @@ export function Poster({
   const city = scene <= 3 || scene === 9
   const water = city || scene === 10 || scene === 11
 
+  const layers = scenery && sceneryLayers(scenery, variation, night, cloudy, snow)
   const sky = night
     ? '#213353'
     : rain
@@ -160,7 +161,10 @@ export function Poster({
 
   const precipProps = useAnimatedProps(() => ({
     transform: snow
-      ? [{ translateX: Math.sin(precip.value * Math.PI * 2) * 8 }, { translateY: precip.value * 40 }]
+      ? [
+          { translateX: Math.sin(precip.value * Math.PI * 2) * 8 },
+          { translateY: precip.value * 40 },
+        ]
       : [{ translateX: -precip.value * 16 }, { translateY: precip.value * 55 }],
   }))
 
@@ -183,11 +187,8 @@ export function Poster({
     <Svg width={width} height={height} viewBox="0 0 600 240" preserveAspectRatio="xMidYMax slice">
       <Defs>
         <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor={sky} />
-          <Stop
-            offset="0.72"
-            stopColor={night ? '#836279' : cloudy ? '#ffe1ae' : '#ffedb5'}
-          />
+          <Stop offset="0" stopColor={layers?.sky ?? sky} />
+          <Stop offset="0.72" stopColor={night ? '#836279' : cloudy ? '#ffe1ae' : '#ffedb5'} />
         </LinearGradient>
       </Defs>
       <Path fill={`url(#${gradId})`} d="M0 0H600V240H0Z" />
@@ -241,148 +242,137 @@ export function Poster({
         </AnimatedG>
       )}
 
-      {/* City Skylines or Rural/Mountain Terrain */}
-      {city ? (
-        <G>
-          {[0, 1].map((row) => (
-            <G key={row} fill={row ? mid : far}>
-              {Array.from({ length: 29 }, (_, i) => {
-                const x = i * 23 - 5 + row * 5
-                const h =
-                  19 +
-                  ((i * 43 + variation + 40 + scene * 17 + row * 29) %
-                    (row ? 44 : scene === 2 ? 84 : 61))
-                return (
-                  <G key={i}>
-                    <Path d={`M${x} 155v-${h}h${15 + (i % 13)}v${h}Z`} />
-                    {Array.from({ length: Math.floor(h / 9) }, (_2, j) => (
-                      <Path
-                        key={j}
-                        d={`M${x + 4} ${161 - h + j * 9}h10`}
-                        stroke={night ? '#ffd684' : '#fcd7a2'}
-                        strokeWidth={2}
-                        strokeDasharray="3 3"
-                        opacity={(i + j) % 3 === 1 ? 0.7 : 0.27}
-                      />
-                    ))}
-                  </G>
-                )
-              })}
-            </G>
-          ))}
-          {scene === 2 && (
-            <G fill={near}>
-              <Path d="M171 155V90h12V55h9V36h27v38h10v29h12v52ZM398 155l9-102h22l11 102ZM471 153V84h10V64h16v20h10v69Z" />
-              <Path
-                d="M198 38V8m14 30V12m198 45V27m16 30V27M489 64V47"
-                stroke={near}
-                strokeWidth={3}
-              />
-              <Path
-                d="M408 57l22 25-27 28 30 26M428 56l-23 26 29 28-33 26M191 41v86m16-86v98m14-52v46"
-                stroke={night ? '#e3b96c' : '#95b4a6'}
-                opacity={0.58}
-                strokeWidth={2}
-                fill="none"
-              />
-            </G>
-          )}
-          {scene === 1 && (
-            <Path
-              fill={near}
-              d="M268 152V82h10V59h11V42l8-17 8 17v17h11v23h9v70Z"
-            />
-          )}
-          {scene === 3 && (
-            <Path
-              fill={near}
-              d="M167 153V99h20V82h9q0-26 26-36v-9h5v9q26 10 26 36h9v17h20v54Z"
-            />
-          )}
-          {scene === 9 && (
-            <Path d="M184 150V64h26v86m-29-86 16-29 16 29" fill={near} />
-          )}
-        </G>
+      {layers ? (
+        layers.paths.map((path, i) => <Path key={i} {...path} />)
       ) : (
         <G>
-          <Path
-            fill={far}
-            transform={`translate(${(scene - 6) * 12 + variation} 0)`}
-            d={
-              scene === 4
-                ? 'M-120 127Q40 83 160 130T442 115T720 140V220H-120Z'
-                : scene === 5 || scene === 6
-                  ? 'M-100 160L110 116L150 59H227L240 104L312 128L379 80L449 74L478 114L544 88H720V210H-100Z'
-                  : 'M-100 155L94 81L149 93L228 26L275 68L300 61L351 107L420 57L490 108L540 74L720 129V220H-100Z'
-            }
-          />
-          {scene >= 7 && (
-            <Path
-              transform={`translate(${(scene - 6) * 12 + variation} 0)`}
-              d="M165 80L228 26L275 68L239 51L243 65L224 47L196 76L206 57ZM392 77L420 57L450 79L418 68Z"
-              fill="#fff2d5"
-            />
+          {/* City Skylines or Rural/Mountain Terrain */}
+          {city ? (
+            <G>
+              {[0, 1].map((row) => (
+                <G key={row} fill={row ? mid : far}>
+                  {Array.from({ length: 29 }, (_, i) => {
+                    const x = i * 23 - 5 + row * 5
+                    const h =
+                      19 +
+                      ((i * 43 + variation + 40 + scene * 17 + row * 29) %
+                        (row ? 44 : scene === 2 ? 84 : 61))
+                    return (
+                      <G key={i}>
+                        <Path d={`M${x} 155v-${h}h${15 + (i % 13)}v${h}Z`} />
+                        {Array.from({ length: Math.floor(h / 9) }, (_2, j) => (
+                          <Path
+                            key={j}
+                            d={`M${x + 4} ${161 - h + j * 9}h10`}
+                            stroke={night ? '#ffd684' : '#fcd7a2'}
+                            strokeWidth={2}
+                            strokeDasharray="3 3"
+                            opacity={(i + j) % 3 === 1 ? 0.7 : 0.27}
+                          />
+                        ))}
+                      </G>
+                    )
+                  })}
+                </G>
+              ))}
+              {scene === 2 && (
+                <G fill={near}>
+                  <Path d="M171 155V90h12V55h9V36h27v38h10v29h12v52ZM398 155l9-102h22l11 102ZM471 153V84h10V64h16v20h10v69Z" />
+                  <Path
+                    d="M198 38V8m14 30V12m198 45V27m16 30V27M489 64V47"
+                    stroke={near}
+                    strokeWidth={3}
+                  />
+                  <Path
+                    d="M408 57l22 25-27 28 30 26M428 56l-23 26 29 28-33 26M191 41v86m16-86v98m14-52v46"
+                    stroke={night ? '#e3b96c' : '#95b4a6'}
+                    opacity={0.58}
+                    strokeWidth={2}
+                    fill="none"
+                  />
+                </G>
+              )}
+              {scene === 1 && (
+                <Path fill={near} d="M268 152V82h10V59h11V42l8-17 8 17v17h11v23h9v70Z" />
+              )}
+              {scene === 3 && (
+                <Path
+                  fill={near}
+                  d="M167 153V99h20V82h9q0-26 26-36v-9h5v9q26 10 26 36h9v17h20v54Z"
+                />
+              )}
+              {scene === 9 && <Path d="M184 150V64h26v86m-29-86 16-29 16 29" fill={near} />}
+            </G>
+          ) : (
+            <G>
+              <Path
+                fill={far}
+                transform={`translate(${(scene - 6) * 12 + variation} 0)`}
+                d={
+                  scene === 4
+                    ? 'M-120 127Q40 83 160 130T442 115T720 140V220H-120Z'
+                    : scene === 5 || scene === 6
+                      ? 'M-100 160L110 116L150 59H227L240 104L312 128L379 80L449 74L478 114L544 88H720V210H-100Z'
+                      : 'M-100 155L94 81L149 93L228 26L275 68L300 61L351 107L420 57L490 108L540 74L720 129V220H-100Z'
+                }
+              />
+              {scene >= 7 && (
+                <Path
+                  transform={`translate(${(scene - 6) * 12 + variation} 0)`}
+                  d="M165 80L228 26L275 68L239 51L243 65L224 47L196 76L206 57ZM392 77L420 57L450 79L418 68Z"
+                  fill="#fff2d5"
+                />
+              )}
+              <Path fill={mid} d="M0 85L115 72L205 120L319 97L362 131L451 105L600 77V205H0Z" />
+              {scene === 4 &&
+                [190, 455, 511].map((x, i) => (
+                  <G
+                    key={x}
+                    transform={`translate(${x} ${78 + i * 7})`}
+                    stroke={near}
+                    strokeWidth={4}
+                  >
+                    <Path d="M0 0v84M0 0v-43M0 0l38 21M0 0l-38 21" />
+                  </G>
+                ))}
+              {Array.from({ length: 50 }, (_, i) =>
+                tree(i * 13, 160, 9 + Math.sin(i * 5 + variation) * 9 + Math.abs(i - 25) * 1.5, i),
+              )}
+            </G>
           )}
+
+          {/* Water / Meadow / Snow Band */}
           <Path
-            fill={mid}
-            d="M0 85L115 72L205 120L319 97L362 131L451 105L600 77V205H0Z"
+            fill={water ? (night ? '#344e62' : '#61a6a2') : snow ? '#fff6e0' : '#9baf7d'}
+            d="M0 150H600V205H0Z"
           />
-          {scene === 4 &&
-            [190, 455, 511].map((x, i) => (
-              <G
-                key={x}
-                transform={`translate(${x} ${78 + i * 7})`}
-                stroke={near}
-                strokeWidth={4}
-              >
-                <Path d="M0 0v84M0 0v-43M0 0l38 21M0 0l-38 21" />
-              </G>
+          {water &&
+            Array.from({ length: 30 }, (_, i) => (
+              <Path
+                key={i}
+                d={`M${(i * 73) % 600} ${154 + ((i * 7) % 33)}h${13 + ((i * 17) % 72)}`}
+                stroke="#ffe7b5"
+                opacity={0.55}
+                strokeWidth={2}
+              />
             ))}
-          {Array.from({ length: 50 }, (_, i) =>
-            tree(i * 13, 160, 9 + Math.sin(i * 5 + variation) * 9 + Math.abs(i - 25) * 1.5, i),
+          {scene === 2 && (
+            <G stroke={night ? '#ae593e' : '#ae482c'} fill="none">
+              <Path d="M0 146H600M0 162H600" strokeWidth={6} />
+              <Path d={'M0 160' + 'l15 -14 15 14'.repeat(20)} strokeWidth={3} />
+              <Path d="M176 164v21m266-21v23M512 164v24" strokeWidth={12} />
+            </G>
           )}
+          {!city &&
+            [99, 139, 503, 552, 594].map((x, i) =>
+              tree(x + variation / 2, 201, [120, 163, 95, 162, 205][i], i),
+            )}
         </G>
       )}
-
-      {/* Water / Meadow / Snow Band */}
-      <Path
-        fill={water ? (night ? '#344e62' : '#61a6a2') : snow ? '#fff6e0' : '#9baf7d'}
-        d="M0 150H600V205H0Z"
-      />
-      {water &&
-        Array.from({ length: 30 }, (_, i) => (
-          <Path
-            key={i}
-            d={`M${(i * 73) % 600} ${154 + ((i * 7) % 33)}h${13 + ((i * 17) % 72)}`}
-            stroke="#ffe7b5"
-            opacity={0.55}
-            strokeWidth={2}
-          />
-        ))}
-      {scene === 2 && (
-        <G stroke={night ? '#ae593e' : '#ae482c'} fill="none">
-          <Path d="M0 146H600M0 162H600" strokeWidth={6} />
-          <Path d={'M0 160' + 'l15 -14 15 14'.repeat(20)} strokeWidth={3} />
-          <Path d="M176 164v21m266-21v23M512 164v24" strokeWidth={12} />
-        </G>
-      )}
-      {!city &&
-        [99, 139, 503, 552, 594].map((x, i) =>
-          tree(x + variation / 2, 201, [120, 163, 95, 162, 205][i], i),
-        )}
-
       {/* Fog Mist */}
       {kind === 'fog' &&
         [94, 121, 147].map((y) => (
-          <Rect
-            key={y}
-            y={y}
-            x={-40}
-            width={680}
-            height={21}
-            fill="#e3eeee"
-            opacity={0.5}
-          />
+          <Rect key={y} y={y} x={-40} width={680} height={21} fill="#e3eeee" opacity={0.5} />
         ))}
 
       {/* Foreground Road */}
@@ -404,7 +394,13 @@ export function Poster({
             return snow ? (
               <Circle key={i} cx={x} cy={y} r={2.4} fill="#ffffff" />
             ) : (
-              <Path key={i} d={`M${x} ${y} l-6 18`} stroke="#dbe9f0" strokeWidth={1.6} strokeLinecap="round" />
+              <Path
+                key={i}
+                d={`M${x} ${y} l-6 18`}
+                stroke="#dbe9f0"
+                strokeWidth={1.6}
+                strokeLinecap="round"
+              />
             )
           })}
         </AnimatedG>

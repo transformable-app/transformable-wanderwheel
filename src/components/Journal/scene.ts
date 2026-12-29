@@ -1,3 +1,4 @@
+import { scenerySchema, type Scenery } from '../../lib/wanderwheel/scenery'
 import { cities } from './cities'
 
 // Keep the illustrated landmarks for the original route. Other stops use
@@ -26,4 +27,100 @@ export function landscape(city: string, [lng, lat]: number[], stop = '') {
     return [1, 4, 7, 9, 10][seed % 5]
   }
   return { scene: terrain(), variation: (seed % 81) - 40 }
+}
+
+// Only use explicit local cues. An unknown destination keeps the original poster.
+export function headerScenery(
+  city: string,
+  stop: string | undefined,
+  saved: unknown,
+): Scenery | undefined {
+  const name = city.split(',')[0].trim()
+  const cue = stop || ''
+  let scene = scenerySchema.safeParse(saved).data
+  if (!scene) {
+    const base: Scenery = {
+      terrain: 'hills',
+      horizon: 'ridges',
+      water: 'none',
+      vegetation: 'hardwoods',
+      architecture: 'none',
+      accent: 'none',
+      palette: 'evergreen',
+    }
+    if (/^moab$/i.test(name) || /\b(mesa|desert|badlands|arches national park)\b/i.test(cue))
+      scene = {
+        ...base,
+        terrain: 'desert',
+        horizon: 'mesas',
+        vegetation: 'scrub',
+        palette: 'red-rock',
+        accent: /moab|arches/i.test(name + ' ' + cue) ? 'rock-arch' : 'none',
+      }
+    else if (/^key west$/i.test(name))
+      scene = {
+        ...base,
+        terrain: 'plains',
+        horizon: 'flat',
+        water: 'ocean',
+        vegetation: 'palms',
+        architecture: 'small-town',
+        accent: 'pier',
+        palette: 'coastal',
+      }
+    else if (/^cannon beach$/i.test(name))
+      scene = {
+        ...base,
+        terrain: 'cliffs',
+        horizon: 'sea-stacks',
+        water: 'ocean',
+        vegetation: 'pines',
+        palette: 'coastal',
+      }
+    else if (/^estes park$/i.test(name))
+      scene = {
+        ...base,
+        terrain: 'mountains',
+        horizon: 'peaks',
+        water: 'lake',
+        vegetation: 'pines',
+        architecture: 'cabins',
+        palette: 'alpine',
+      }
+    else if (/^asheville$/i.test(name)) scene = { ...base, architecture: 'cabins' }
+    else if (/^(seattle|st\.? louis)$/i.test(name))
+      scene = {
+        ...base,
+        architecture: 'skyline',
+        water: /seattle/i.test(name) ? 'lake' : 'river',
+        vegetation: 'none',
+        palette: 'urban',
+        accent: /seattle/i.test(name) ? 'space-needle' : 'gateway-arch',
+      }
+    else if (/\b(lighthouse|pier|ocean|coast)\b/i.test(cue))
+      scene = {
+        ...base,
+        terrain: 'plains',
+        horizon: 'flat',
+        water: 'ocean',
+        vegetation: 'grass',
+        palette: 'coastal',
+      }
+    else if (/\b(farm|farmland|windmill)\b/i.test(cue))
+      scene = {
+        ...base,
+        terrain: 'plains',
+        architecture: 'farmland',
+        vegetation: 'grass',
+        palette: 'prairie',
+      }
+  }
+  if (!scene) return
+  if (/\blighthouse\b/i.test(cue)) return { ...scene, accent: 'lighthouse' }
+  if (/\bpier\b/i.test(cue)) return { ...scene, accent: 'pier' }
+  if (/\bbridge\b/i.test(cue)) return { ...scene, accent: 'bridge' }
+  if (/\bwindmill\b/i.test(cue)) return { ...scene, accent: 'windmill' }
+  if (/\briver\b/i.test(cue)) return { ...scene, water: 'river' }
+  if (/\blake\b/i.test(cue)) return { ...scene, water: 'lake' }
+  return scene
 }

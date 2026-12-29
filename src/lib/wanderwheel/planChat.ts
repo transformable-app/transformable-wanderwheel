@@ -1,3 +1,4 @@
+import { sceneryOptions, scenerySchema } from './scenery'
 import { z } from 'zod'
 import { randomBytes } from 'node:crypto'
 import { details, isCurrentOrFutureDate, savedStop, localDate } from './schema'
@@ -99,7 +100,16 @@ const responseSchema = z.object({
       origin: details.shape.origin.optional(),
       originPoint: details.shape.originPoint.optional(),
       routeDetails: details.shape.routeDetails,
-      days: details.shape.days.optional(),
+      // Cosmetic model errors must not discard a valid itinerary.
+      days: z
+        .array(
+          details.shape.days.element.extend({
+            scenery: scenerySchema.optional().catch(undefined),
+          }),
+        )
+        .min(1)
+        .max(365)
+        .optional(),
       stops: z
         .array(
           z.object({
@@ -130,7 +140,7 @@ For edits return only changed plan fields. If days change, return the complete d
 Example rename: {"reply":"Renamed.","plan":{"stops":[{"id":"existing ID","body":{"name":"Museum"}}]}}.
 Example removal: {"reply":"Removed.","plan":{"removeStopIds":["existing ID"]}}.
 New stop body requires name, dayId, kind (stop, camp, trail or event), and scheduledAt (UTC ISO date-time ending in Z). For stops, return changed or new stops in stops and explicitly list requested removals in removeStopIds. Omitted stops are preserved.
-You may add/reorder/edit days and add, remove, rename, reschedule, or edit stops and their notes and points.
+You may add/reorder/edit days and add, remove, rename, reschedule, or edit stops and their notes and points. When returning days, include scenery for every destination missing it and refresh it for changed destinations. Choose one value per key from ${JSON.stringify(sceneryOptions)}. Use recognizable local features and reserve signature landmarks for their actual cities. Preserve existing scenery for days you do not change.
 Never remove protectedStopIds, visited stops, or stops with photos or rides.
 Keep existing stop IDs, kinds, discoveryId and visitedAt unchanged. New stops must have no discoveryId, visitedAt, mediaIds, or soundtrack; use a scheduledAt instead. Stop IDs may be omitted or temporary for new stops.
 Preserve days used by logged activities. Use valid IANA time zones and increasing dates.
@@ -188,7 +198,23 @@ Never invent a verified booking, opening time, event, or road route. Explain unc
     ...changedStops,
   ]
   const snapshot = planSnapshot.parse({
-    body: { ...current.body, ...body },
+    body: {
+      ...current.body,
+      ...body,
+      ...(body.days
+        ? {
+            days: body.days.map((day) => {
+              const previous = current.body.days.find((candidate) => candidate.id === day.id)
+              return previous?.scenery &&
+                !day.scenery &&
+                previous.city === day.city &&
+                previous.region === day.region
+                ? { ...day, scenery: previous.scenery }
+                : day
+            }),
+          }
+        : {}),
+    },
     stops: plannedStops,
   })
   validatePlan(snapshot, current)

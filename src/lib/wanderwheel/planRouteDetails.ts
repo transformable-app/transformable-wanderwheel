@@ -35,7 +35,7 @@ Do not claim any lodging is booked. Return a complete plan with no stops.`,
         i === body.days.length - 1 ||
         original.center.some((coordinate, axis) => coordinate !== destination.center[axis])
       )
-        return original
+        return day.scenery ? { ...original, scenery: day.scenery } : original
       const [place] = await searchPlaces(`${day.city}, ${day.region}`)
       if (!place || !zone.safeParse(place.timeZone).success)
         throw new Error('Could not locate a requested overnight stop. Please try a nearby city.')

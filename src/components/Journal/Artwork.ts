@@ -1,3 +1,5 @@
+import { sceneryLayers } from './sceneryLayers'
+import type { Scenery } from '../../lib/wanderwheel/scenery'
 import React from 'react'
 import { JournalSky } from './JournalSky'
 import { RadBikes } from './RadBikes'
@@ -121,13 +123,26 @@ function NV200({ night }: { night: boolean }) {
       }),
   )
 }
-export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutral' }) {
+export function Poster({
+  scenery,
+  variation = 0,
+  scene = 2,
+  night = false,
+  kind = 'neutral',
+}: {
+  scenery?: Scenery
+  variation?: number
+  scene?: number
+  night?: boolean
+  kind?: string
+}) {
   const id = React.useId().replace(/:/g, ''),
     snow = kind === 'snow',
     rain = ['rain', 'storm', 'drizzle'].includes(kind),
     cloudy = ['cloudy', 'fog', 'snow', 'rain', 'storm', 'drizzle'].includes(kind)
   const city = scene <= 3 || scene === 9,
     water = city || scene === 10 || scene === 11
+  const layers = scenery && sceneryLayers(scenery, variation, night, cloudy, snow)
   const sky = night
     ? '#213353'
     : rain
@@ -166,7 +181,7 @@ export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutra
       React.createElement(
         'linearGradient',
         { id: id + 'sky', x2: '0', y2: '1' },
-        React.createElement('stop', { stopColor: sky }),
+        React.createElement('stop', { stopColor: layers?.sky ?? sky }),
         React.createElement('stop', {
           offset: '.72',
           stopColor: night ? '#836279' : cloudy ? '#ffe1ae' : '#ffedb5',
@@ -234,139 +249,165 @@ export function Poster({ variation = 0, scene = 2, night = false, kind = 'neutra
         d: 'M337 31l-25 40h14l-11 26 36-41h-17l16-25Z',
         fill: '#ffe582',
       }),
-    city
-      ? React.createElement(
+    layers
+      ? layers.paths.map((path, i) => React.createElement('path', { key: i, ...path }))
+      : React.createElement(
           'g',
           null,
-          [0, 1].map((row) =>
-            React.createElement(
-              'g',
-              { key: row, fill: row ? mid : far },
-              Array.from({ length: 29 }, (_, i) => {
-                const x = i * 23 - 5 + row * 5,
-                  h =
-                    19 +
-                    ((i * 43 + variation + 40 + scene * 17 + row * 29) %
-                      (row ? 44 : scene === 2 ? 84 : 61))
-                return React.createElement(
-                  'g',
-                  { key: i },
-                  React.createElement('path', {
-                    d: 'M' + x + ' 155v-' + h + 'h' + (15 + (i % 13)) + 'v' + h + 'Z',
-                  }),
-                  Array.from({ length: Math.floor(h / 9) }, (_2, j) =>
-                    React.createElement('path', {
-                      key: j,
-                      d: 'M' + (x + 4) + ' ' + (161 - h + j * 9) + 'h10',
-                      stroke: night ? '#ffd684' : '#fcd7a2',
-                      strokeWidth: '2',
-                      strokeDasharray: '3 3',
-                      opacity: (i + j) % 3 === 1 ? 0.7 : 0.27,
+          city
+            ? React.createElement(
+                'g',
+                null,
+                [0, 1].map((row) =>
+                  React.createElement(
+                    'g',
+                    { key: row, fill: row ? mid : far },
+                    Array.from({ length: 29 }, (_, i) => {
+                      const x = i * 23 - 5 + row * 5,
+                        h =
+                          19 +
+                          ((i * 43 + variation + 40 + scene * 17 + row * 29) %
+                            (row ? 44 : scene === 2 ? 84 : 61))
+                      return React.createElement(
+                        'g',
+                        { key: i },
+                        React.createElement('path', {
+                          d: 'M' + x + ' 155v-' + h + 'h' + (15 + (i % 13)) + 'v' + h + 'Z',
+                        }),
+                        Array.from({ length: Math.floor(h / 9) }, (_2, j) =>
+                          React.createElement('path', {
+                            key: j,
+                            d: 'M' + (x + 4) + ' ' + (161 - h + j * 9) + 'h10',
+                            stroke: night ? '#ffd684' : '#fcd7a2',
+                            strokeWidth: '2',
+                            strokeDasharray: '3 3',
+                            opacity: (i + j) % 3 === 1 ? 0.7 : 0.27,
+                          }),
+                        ),
+                      )
                     }),
                   ),
-                )
+                ),
+                scene === 2 &&
+                  React.createElement(
+                    'g',
+                    { fill: near },
+                    React.createElement('path', {
+                      d: 'M171 155V90h12V55h9V36h27v38h10v29h12v52ZM398 155l9-102h22l11 102ZM471 153V84h10V64h16v20h10v69Z',
+                    }),
+                    React.createElement('path', {
+                      d: 'M198 38V8m14 30V12m198 45V27m16 30V27M489 64V47',
+                      stroke: near,
+                      strokeWidth: '3',
+                    }),
+                    React.createElement('path', {
+                      d: 'M408 57l22 25-27 28 30 26M428 56l-23 26 29 28-33 26M191 41v86m16-86v98m14-52v46',
+                      stroke: night ? '#e3b96c' : '#95b4a6',
+                      opacity: '.58',
+                      strokeWidth: '2',
+                      fill: 'none',
+                    }),
+                  ),
+                scene === 1 &&
+                  React.createElement('path', {
+                    fill: near,
+                    d: 'M268 152V82h10V59h11V42l8-17 8 17v17h11v23h9v70Z',
+                  }),
+                scene === 3 &&
+                  React.createElement('path', {
+                    fill: near,
+                    d: 'M167 153V99h20V82h9q0-26 26-36v-9h5v9q26 10 26 36h9v17h20v54Z',
+                  }),
+                scene === 9 &&
+                  React.createElement('path', {
+                    d: 'M184 150V64h26v86m-29-86 16-29 16 29',
+                    fill: near,
+                  }),
+              )
+            : React.createElement(
+                React.Fragment,
+                null,
+                React.createElement('path', {
+                  fill: far,
+                  transform: 'translate(' + ((scene - 6) * 12 + variation) + ' 0)',
+                  d:
+                    scene === 4
+                      ? 'M-120 127Q40 83 160 130T442 115T720 140V220H-120Z'
+                      : scene === 5 || scene === 6
+                        ? 'M-100 160L110 116L150 59H227L240 104L312 128L379 80L449 74L478 114L544 88H720V210H-100Z'
+                        : 'M-100 155L94 81L149 93L228 26L275 68L300 61L351 107L420 57L490 108L540 74L720 129V220H-100Z',
+                }),
+                scene >= 7 &&
+                  React.createElement('path', {
+                    transform: 'translate(' + ((scene - 6) * 12 + variation) + ' 0)',
+                    d: 'M165 80L228 26L275 68L239 51L243 65L224 47L196 76L206 57ZM392 77L420 57L450 79L418 68Z',
+                    fill: '#fff2d5',
+                  }),
+                React.createElement('path', {
+                  fill: mid,
+                  d: 'M0 85L115 72L205 120L319 97L362 131L451 105L600 77V205H0Z',
+                }),
+                scene === 4 &&
+                  [190, 455, 511].map((x, i) =>
+                    React.createElement(
+                      'g',
+                      {
+                        key: x,
+                        transform: 'translate(' + x + ' ' + (78 + i * 7) + ')',
+                        stroke: near,
+                        strokeWidth: '4',
+                      },
+                      React.createElement('path', { d: 'M0 0v84M0 0v-43M0 0l38 21M0 0l-38 21' }),
+                    ),
+                  ),
+                Array.from({ length: 50 }, (_, i) =>
+                  tree(
+                    i * 13,
+                    160,
+                    9 + Math.sin(i * 5 + variation) * 9 + Math.abs(i - 25) * 1.5,
+                    i,
+                  ),
+                ),
+              ),
+          React.createElement('path', {
+            fill: water ? (night ? '#344e62' : '#61a6a2') : snow ? '#fff6e0' : '#9baf7d',
+            d: 'M0 150H600V205H0Z',
+          }),
+          water &&
+            Array.from({ length: 30 }, (_, i) =>
+              React.createElement('path', {
+                key: i,
+                d:
+                  'M' +
+                  ((i * 73) % 600) +
+                  ' ' +
+                  (154 + ((i * 7) % 33)) +
+                  'h' +
+                  (13 + ((i * 17) % 72)),
+                stroke: '#ffe7b5',
+                opacity: '.55',
+                strokeWidth: '2',
               }),
             ),
-          ),
           scene === 2 &&
             React.createElement(
               'g',
-              { fill: near },
+              { stroke: night ? '#ae593e' : '#ae482c', fill: 'none' },
+              React.createElement('path', { d: 'M0 146H600M0 162H600', strokeWidth: '6' }),
               React.createElement('path', {
-                d: 'M171 155V90h12V55h9V36h27v38h10v29h12v52ZM398 155l9-102h22l11 102ZM471 153V84h10V64h16v20h10v69Z',
-              }),
-              React.createElement('path', {
-                d: 'M198 38V8m14 30V12m198 45V27m16 30V27M489 64V47',
-                stroke: near,
+                d: 'M0 160' + 'l15 -14 15 14'.repeat(20),
                 strokeWidth: '3',
               }),
               React.createElement('path', {
-                d: 'M408 57l22 25-27 28 30 26M428 56l-23 26 29 28-33 26M191 41v86m16-86v98m14-52v46',
-                stroke: night ? '#e3b96c' : '#95b4a6',
-                opacity: '.58',
-                strokeWidth: '2',
-                fill: 'none',
+                d: 'M176 164v21m266-21v23M512 164v24',
+                strokeWidth: '12',
               }),
             ),
-          scene === 1 &&
-            React.createElement('path', {
-              fill: near,
-              d: 'M268 152V82h10V59h11V42l8-17 8 17v17h11v23h9v70Z',
-            }),
-          scene === 3 &&
-            React.createElement('path', {
-              fill: near,
-              d: 'M167 153V99h20V82h9q0-26 26-36v-9h5v9q26 10 26 36h9v17h20v54Z',
-            }),
-          scene === 9 &&
-            React.createElement('path', { d: 'M184 150V64h26v86m-29-86 16-29 16 29', fill: near }),
-        )
-      : React.createElement(
-          React.Fragment,
-          null,
-          React.createElement('path', {
-            fill: far,
-            transform: 'translate(' + ((scene - 6) * 12 + variation) + ' 0)',
-            d:
-              scene === 4
-                ? 'M-120 127Q40 83 160 130T442 115T720 140V220H-120Z'
-                : scene === 5 || scene === 6
-                  ? 'M-100 160L110 116L150 59H227L240 104L312 128L379 80L449 74L478 114L544 88H720V210H-100Z'
-                  : 'M-100 155L94 81L149 93L228 26L275 68L300 61L351 107L420 57L490 108L540 74L720 129V220H-100Z',
-          }),
-          scene >= 7 &&
-            React.createElement('path', {
-              transform: 'translate(' + ((scene - 6) * 12 + variation) + ' 0)',
-              d: 'M165 80L228 26L275 68L239 51L243 65L224 47L196 76L206 57ZM392 77L420 57L450 79L418 68Z',
-              fill: '#fff2d5',
-            }),
-          React.createElement('path', {
-            fill: mid,
-            d: 'M0 85L115 72L205 120L319 97L362 131L451 105L600 77V205H0Z',
-          }),
-          scene === 4 &&
-            [190, 455, 511].map((x, i) =>
-              React.createElement(
-                'g',
-                {
-                  key: x,
-                  transform: 'translate(' + x + ' ' + (78 + i * 7) + ')',
-                  stroke: near,
-                  strokeWidth: '4',
-                },
-                React.createElement('path', { d: 'M0 0v84M0 0v-43M0 0l38 21M0 0l-38 21' }),
-              ),
+          !city &&
+            [99, 139, 503, 552, 594].map((x, i) =>
+              tree(x + variation / 2, 201, [120, 163, 95, 162, 205][i], i),
             ),
-          Array.from({ length: 50 }, (_, i) =>
-            tree(i * 13, 160, 9 + Math.sin(i * 5 + variation) * 9 + Math.abs(i - 25) * 1.5, i),
-          ),
         ),
-    React.createElement('path', {
-      fill: water ? (night ? '#344e62' : '#61a6a2') : snow ? '#fff6e0' : '#9baf7d',
-      d: 'M0 150H600V205H0Z',
-    }),
-    water &&
-      Array.from({ length: 30 }, (_, i) =>
-        React.createElement('path', {
-          key: i,
-          d: 'M' + ((i * 73) % 600) + ' ' + (154 + ((i * 7) % 33)) + 'h' + (13 + ((i * 17) % 72)),
-          stroke: '#ffe7b5',
-          opacity: '.55',
-          strokeWidth: '2',
-        }),
-      ),
-    scene === 2 &&
-      React.createElement(
-        'g',
-        { stroke: night ? '#ae593e' : '#ae482c', fill: 'none' },
-        React.createElement('path', { d: 'M0 146H600M0 162H600', strokeWidth: '6' }),
-        React.createElement('path', { d: 'M0 160' + 'l15 -14 15 14'.repeat(20), strokeWidth: '3' }),
-        React.createElement('path', { d: 'M176 164v21m266-21v23M512 164v24', strokeWidth: '12' }),
-      ),
-    !city &&
-      [99, 139, 503, 552, 594].map((x, i) =>
-        tree(x + variation / 2, 201, [120, 163, 95, 162, 205][i], i),
-      ),
     kind === 'fog' &&
       [94, 121, 147].map((y) =>
         React.createElement('rect', {

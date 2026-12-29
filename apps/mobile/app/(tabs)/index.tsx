@@ -39,7 +39,7 @@ import {
   TripManagementModals,
   type TripManagementModalKind,
 } from '@/components/TripManagementModals'
-import { landscape } from '@web/components/Journal/scene'
+import { headerScenery, landscape } from '@web/components/Journal/scene'
 
 export default function TodayScreen() {
   const [visit, replay] = React.useReducer((value: number) => value + 1, 0)
@@ -212,6 +212,7 @@ export default function TodayScreen() {
           <Poster
             key={visit}
             scene={scene}
+            scenery={headerScenery(currentDay.city, focus?.name, currentDay.scenery)}
             variation={variation}
             night={sky?.night ?? mode === 'dark'}
             kind={sky?.kind ?? 'clear'}

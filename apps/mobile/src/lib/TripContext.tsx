@@ -36,6 +36,7 @@ export type PlaceMatch = {
 }
 
 export type TripDay = {
+  scenery?: import('@web/lib/wanderwheel/scenery').Scenery
   id: string
   city: string
   region: string

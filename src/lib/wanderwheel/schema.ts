@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { scenerySchema } from './scenery'
 export const point = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)])
 const name = z.string().trim().min(1).max(100)
 const id = z.string().regex(/^[a-f0-9]{24}$/)
@@ -25,6 +26,7 @@ const day = z.strictObject({
   timeZone: zone,
   center: point,
   sceneKey: name.optional(),
+  scenery: scenerySchema.strict().optional(),
 })
 const meters = z.int().min(0).max(100000000)
 export const progressSettings = z.strictObject({

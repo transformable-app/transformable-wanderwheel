@@ -42,7 +42,7 @@ import { inviteEmail } from '@/lib/wanderwheel/inviteEmail'
 import { MEDIA_UPGRADE_MESSAGE } from '@/lib/wanderwheel/mediaLimits'
 import { canUploadJournalMedia } from '@/lib/wanderwheel/pricing'
 import { Logo, Poster } from './Artwork'
-import { landscape } from './scene'
+import { headerScenery, landscape } from './scene'
 import { createUseWeather } from '@/lib/wanderwheel/createUseWeather'
 import { cities } from './cities'
 import { PlanChat } from './PlanChat'
@@ -1360,6 +1360,7 @@ export default function Journal({
             <section className="hero">
               <Poster
                 {...landscape(day.city, point, focus?.name)}
+                scenery={headerScenery(day.city, focus?.name, day.scenery)}
                 kind={sky?.kind}
                 night={sky?.night}
               />
